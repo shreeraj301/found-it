@@ -1,0 +1,63 @@
+// Local-only encrypted storage: AES-GCM with a PBKDF2-derived key, persisted in IndexedDB.
+const DB = 'found-it', STORE = 'vault', KEY = 'data';
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+type Record_ = { salt: Uint8Array; iv: Uint8Array; data: ArrayBuffer };
+
+function db(): Promise<IDBDatabase> {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function get(): Promise<Record_ | undefined> {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const r = d.transaction(STORE).objectStore(STORE).get(KEY);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function put(v: Record_ | null) {
+  const d = await db();
+  return new Promise<void>((res, rej) => {
+    const t = d.transaction(STORE, 'readwrite');
+    if (v) t.objectStore(STORE).put(v, KEY);
+    else t.objectStore(STORE).delete(KEY);
+    t.oncomplete = () => res();
+    t.onerror = () => rej(t.error);
+  });
+}
+async function derive(pass: string, salt: Uint8Array) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations: 250000, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  );
+}
+
+export const hasVault = async () => !!(await get());
+export const wipeVault = () => put(null);
+
+export class Session {
+  private constructor(private key: CryptoKey, private salt: Uint8Array) {}
+  static async create(pass: string) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const s = new Session(await derive(pass, salt), salt);
+    return s;
+  }
+  static async unlock<T>(pass: string): Promise<{ session: Session; data: T }> {
+    const rec = await get();
+    if (!rec) throw new Error('No vault');
+    const key = await derive(pass, rec.salt);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv as BufferSource }, key, rec.data);
+    return { session: new Session(key, rec.salt), data: JSON.parse(dec.decode(plain)) };
+  }
+  async save(data: unknown) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const buf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(JSON.stringify(data)));
+    await put({ salt: this.salt, iv, data: buf });
+  }
+}
