@@ -49,15 +49,19 @@ export class Session {
     return s;
   }
   static async unlock<T>(pass: string): Promise<{ session: Session; data: T }> {
-    const rec = await get();
+    return Session.decode<T>(pass,await get())
+  }
+  static async decode<T>(pass:string,rec?:Record_) {
     if (!rec) throw new Error('No vault');
     const key = await derive(pass, rec.salt);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv as BufferSource }, key, rec.data);
     return { session: new Session(key, rec.salt), data: JSON.parse(dec.decode(plain)) };
   }
-  async save(data: unknown) {
+  async pack(data:unknown) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const buf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(JSON.stringify(data)));
-    await put({ salt: this.salt, iv, data: buf });
+    return { salt:this.salt,iv,data:buf }
+  }
+  async save(data:unknown){ await put(await this.pack(data))
   }
 }

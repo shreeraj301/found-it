@@ -16,7 +16,7 @@ export type Sub = {
 }
 
 // --- CSV parsing ---------------------------------------------------------
-function splitRow(line: string): string[] {
+export function splitRow(line: string): string[] {
   const out: string[] = []
   let cur = "",
     q = false
@@ -92,7 +92,7 @@ export function parseCSV(text: string): Txn[] {
 
 // --- Detection -----------------------------------------------------------
 export function merchantKey(d: string) {
-  return d
+  return d.replace(/^(?:UPI|NACH|ECS|AUTOPAY|MANDATE|SI)[\s/:-]+(?:DR[/-])?(?:\d+[/-])?/i,'').replace(/@.*$/,'')
     .toUpperCase()
     .replace(
       /\b(POS|ACH|DEBIT|PURCHASE|RECURRING|PAYMENT|CARD|ONLINE|WWW|COM|INC|LLC)\b/g,
@@ -107,7 +107,7 @@ export function merchantKey(d: string) {
     .join(" ")
 }
 const title = (s: string) =>
-  s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+  ({'SPOTIFY USA':'Spotify','ICLOUD STORAGE':'iCloud Storage'} as Record<string,string>)[s] || s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
 const days = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 864e5
 const addDays = (s: string, n: number) =>
   new Date(Date.parse(s) + n * 864e5).toISOString().slice(0, 10)
@@ -144,7 +144,7 @@ export function detect(txns: Txn[]): Sub[] {
   const groups = new Map<string, Txn[]>()
   for (const t of txns) {
     const k = merchantKey(t.description)
-    if (k) groups.set(k, [...(groups.get(k) ?? []), t])
+    if (k) { if(!groups.has(k)) groups.set(k,[]); groups.get(k)!.push(t) }
   }
   const latest = txns.reduce((m, t) => (t.date > m ? t.date : m), "0000")
   const subs: Sub[] = []
