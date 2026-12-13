@@ -11,6 +11,27 @@
     <link rel="canonical" href="https://found-it.shreerajnarwade.com/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#ffffff" />
+    <script>
+      (() => {
+        const root = document.documentElement
+        const system = matchMedia('(prefers-color-scheme: dark)')
+        let mode = 'System'
+        try {
+          const saved = JSON.parse(localStorage.getItem('found.appearance') || '{}')
+          if (['Light', 'Dark', 'System'].includes(saved.mode)) mode = saved.mode
+        } catch {}
+        root.dataset.mode = mode
+        function sync() {
+          const current = root.dataset.mode
+          const dark = current === 'Dark' || (current === 'System' && system.matches)
+          root.dataset.theme = dark ? 'dark' : 'light'
+          document.querySelector('meta[name="theme-color"]').content = dark ? '#0d1019' : '#ffffff'
+        }
+        sync()
+        system.addEventListener('change', sync)
+        window.addEventListener('appearance', sync)
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
