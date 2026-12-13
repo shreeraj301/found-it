@@ -1,5 +1,5 @@
 // Local-only encrypted storage: AES-GCM with a PBKDF2-derived key, persisted in IndexedDB.
-const DB = 'found-it', STORE = 'vault', KEY = 'data';
+const DB = location.protocol==='file:'?'found-it-v2-review':'found-it', STORE = 'vault', KEY = 'data';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 type Record_ = { salt: Uint8Array; iv: Uint8Array; data: ArrayBuffer };

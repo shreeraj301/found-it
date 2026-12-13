@@ -92,7 +92,7 @@ export function parseCSV(text: string): Txn[] {
 
 // --- Detection -----------------------------------------------------------
 export function merchantKey(d: string) {
-  return d.replace(/^(?:UPI|NACH|ECS|AUTOPAY|MANDATE|SI)[\s/:-]+(?:DR[/-])?(?:\d+[/-])?/i,'').replace(/@.*$/,'')
+  return d.replace(/^UPI\s*\/\s*/i,'UPI/').replace(/^(NACH|ECS) DR\s*\/\s*\d+\s*\/\s*/i,'').replace(/^(?:UPI|NACH|ECS|AUTOPAY|MANDATE|SI)[\s/:-]+(?:DR[/-])?(?:\d+[/-])?/i,'').replace(/@.*$/,'')
     .toUpperCase()
     .replace(
       /\b(POS|ACH|DEBIT|PURCHASE|RECURRING|PAYMENT|CARD|ONLINE|WWW|COM|INC|LLC)\b/g,
