@@ -57,7 +57,7 @@ h1, h2, h3 { font-weight: 300; color: var(--color-ink); }
 @keyframes pop-out { to { opacity: 0; transform: translateY(16px) scale(0.98); } }
 @keyframes step-next { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 @keyframes step-back { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes reveal-chart { from { clip-path: inset(-4px 100% -4px -4px); } to { clip-path: inset(-4px); } }
 @keyframes sheen { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @utility animate-rise { animation: rise 0.7s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 60ms); }
 @utility animate-fade { animation: fade 0.25s ease both; }

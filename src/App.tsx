@@ -50,7 +50,7 @@ function Mapping({file,base,apply}:any){
  function submit(){let d={...result,manual:[...result.manual||[]],meta:{...result.meta},status:{...result.status}}
  for(const {m,s} of pairs)if(links.includes(m.id)){d.manual=d.manual.filter(x=>x.id!==m.id);d.meta[s.id]={name:m.name,category:m.category,notes:m.notes,logo:m.logo};if(d.options?.[m.id])d.options={...d.options,[s.id]:d.options[m.id]};if(!d.status[s.id]&&d.status[m.id])d.status[s.id]=d.status[m.id]}
  apply(d)}
- return <div className="split equal"><div className="formBlock"><h2 className="heading">Match your columns</h2><label>Account name<input className="input" value={source} placeholder="Primary" list="sources" maxLength={48} onChange={e=>setSource(e.target.value)}/><datalist id="sources">{[...new Set((base.imports||[]).map(b=>b.source))].map(x=><option key={x}>{x}</option>)}</datalist></label><small className="fine">Reuse the same name for this account to avoid counting repeat imports.</small><div className="fields">{['Date','Merchant','Amount or debit','Credit'].map((x,i)=><Choose key={x} label={x} choices={i===3?[...file.h,'None']:file.h} value={map[i]} set={n=>M(map.map((v,j)=>i===j?n:v))}/>)}
+ return <div className="split equal"><div className="formBlock"><h2 className="heading">Match your columns</h2><label>Account name<input className="input" aria-describedby="account-hint" value={source} placeholder="Primary" list="sources" maxLength={48} onChange={e=>setSource(e.target.value)}/><datalist id="sources">{[...new Set((base.imports||[]).map(b=>b.source))].map(x=><option key={x}>{x}</option>)}</datalist></label><small id="account-hint" className="fine fieldHint">Reuse the same name for this account to avoid counting repeat imports.</small><div className="fields">{['Date','Merchant','Amount or debit','Credit'].map((x,i)=><Choose key={x} label={x} choices={i===3?[...file.h,'None']:file.h} value={map[i]} set={n=>M(map.map((v,j)=>i===j?n:v))}/>)}
  <Choose label="Date order" choices={['Month first','Day first']} value={day} set={D}/><Choose label="Currency" choices={currencies} value={cur} set={C}/></div>
  <Choose label="Expenses" choices={['Negative amounts','Positive amounts']} value={pos} set={P}/>
  </div><div className="formBlock"><h2 className="heading">Statement preview</h2><p className="fine">{rows.filter(r=>r.amount>0).length} debits · {rows.filter(r=>r.amount<0).length} credits · {file.rows.length-rows.length} skipped. {file.filename}</p>
@@ -113,9 +113,17 @@ function Header({ view, go, onLock }: { view: View; go: (v: View) => void; onLoc
     f(); window.addEventListener('scroll', f, { passive: true });
     return () => window.removeEventListener('scroll', f);
   }, []);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOpen(false); document.querySelector<HTMLButtonElement>('header [aria-label="Menu"]')?.focus(); }
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [open]);
   const nav = (v: View) => { go(v); setOpen(false); };
   const link = (v: View, label: string) => (
-    <button onClick={() => nav(v)} className={`btn-ghost w-full justify-start md:w-auto ${view === v ? '!text-ink font-normal' : ''}`}>{label}</button>
+    <button onClick={() => nav(v)} aria-current={view===v?'page':undefined} className="publicLink">{label}</button>
   );
   return (
     <header className={`sticky top-0 z-20 transition-[background-color,box-shadow,backdrop-filter] duration-300 ${scrolled || open ? 'bg-white/85 shadow-1 backdrop-blur-md' : ''}`}>
@@ -134,7 +142,7 @@ function Header({ view, go, onLock }: { view: View; go: (v: View) => void; onLoc
           </span>
         </button>
       </div>
-      <div className={`grid overflow-hidden transition-[grid-template-rows] duration-300 ease-out md:hidden ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+      <div inert={!open} className={`grid overflow-hidden transition-[grid-template-rows] duration-300 ease-out md:hidden ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
         <div className="min-h-0">
           <div className="flex flex-col gap-1 border-t border-hairline px-4 py-3">
             {link('home', 'Subscriptions')}{link('research', 'Research')}
@@ -233,7 +241,7 @@ function Import({ onData, sample, temporary, comparing }: any) {
    finally{if(live.current)setBusy(false)}
   }
     if(scan)return <ScanReview scan={scan} onData={onData} close={()=>Scan(null)}/>
-    if(needed)return <form className="formBlock narrow panel pad" onSubmit={e=>{e.preventDefault();file(needed,password)}}><h1 className="heading">Unlock this statement</h1><p>{needed.name}</p><label>PDF password<input type="password" autoComplete="off" required autoFocus className="input" value={password} onChange={e=>Pass(e.target.value)}/></label><p className="fine">Used on this device for this import only.</p>{err&&<p role="alert">{err}</p>}<button className="btn-primary" disabled={busy}>{busy?progress:'Unlock PDF'}</button><button type="button" disabled={busy} className="link" onClick={()=>{Need(null);Pass('');setErr('')}}>Choose another file</button></form>
+    if(needed)return <form className="formBlock narrow panel pad" onSubmit={e=>{e.preventDefault();file(needed,password)}}><h1 className="heading">Unlock this statement</h1><p>{needed.name}</p><label>PDF password<input aria-describedby="password-hint" type="password" autoComplete="off" required autoFocus className="input" value={password} onChange={e=>Pass(e.target.value)}/></label><p id="password-hint" className="fine fieldHint">Used on this device for this import only.</p>{err&&<p role="alert">{err}</p>}<button className="btn-primary" disabled={busy}>{busy?progress:'Unlock PDF'}</button><button type="button" disabled={busy} className="link" onClick={()=>{Need(null);Pass('');setErr('')}}>Choose another file</button></form>
     return (
       <section className="mx-auto max-w-3xl pt-12 md:pt-24">
       <h1 className="display-hero animate-rise">Bring in a statement. <span className="text-mute">We’ll find the rest.</span></h1>
@@ -250,7 +258,7 @@ function Import({ onData, sample, temporary, comparing }: any) {
         <span className="heading mt-4">{busy ? progress : drag ? 'Drop to import' : 'Drop a CSV or PDF, or click to choose'}</span>
         <span id="csv-requirements" className="mt-2 text-[13px] text-mute">CSV with dates, descriptions and amounts, or a PDF with running balances. Recognition runs on your device.</span>
       </label>
-      {err && <p key={err} className="mt-4 animate-rise text-[13px] text-ruby">{err}</p>}
+      {err && <p key={err} role="alert" className="mt-4 animate-rise text-[13px] text-ruby">{err}</p>}
       <div className="mt-6 flex animate-rise flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4" style={stagger(4)}>
         <button className="btn-primary w-full sm:w-auto" disabled={busy} onClick={sample}>{comparing?'Compare two sample months':'Try a sample statement'}</button>
         <span className="text-[13px] text-mute">{comparing?'Review August and September before merging.':temporary?'Temporary session. Nothing saved.':'Parsed in your browser. Stored encrypted.'}</span>
@@ -270,7 +278,7 @@ function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport,
   const saved = subs.filter((s) => status[s.id] === 'cancelled').reduce((a, s) => a + s.monthly, 0);
   const attention=report.findings.filter(f=>!f.decision&&(f.level!==2||f.type==='Usage')&&!['Credit','Overlap','Coverage'].includes(f.type)).slice(0,3)
   const shown = useCountUp(total*(annual?12:1));
-  const [whole, cents] = money(shown).split('.');
+
 
   if (!subs.length) return (
     <section className="pt-24"><h1 className="display-hero animate-rise">No recurring charges found. <span className="text-mute">Try three months or more.</span></h1>
@@ -282,7 +290,7 @@ function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport,
       <div className="grid gap-10 lg:grid-cols-[1fr_auto] lg:items-end">
         <div className="animate-rise">
           <p className="text-[15px] text-ink-2">You spend on subscriptions</p>
-          <p className="figure-xl mt-3 text-ink amount">{whole}<span className="text-mute">.{cents}</span><button onClick={onAnnual} aria-label="Switch monthly and annual totals" title="Switch monthly and annual totals" className="ml-2 align-baseline text-[20px] tracking-[-0.3px] text-mute md:text-[24px]">/ {annual?"year":"month"}</button></p>
+          <p className="figure-xl mt-3 text-ink amount"><AmountDigits value={shown} target={total*(annual?12:1)}/><button onClick={onAnnual} aria-label="Switch monthly and annual totals" title="Switch monthly and annual totals" className="ml-2 align-baseline text-[20px] tracking-[-0.3px] text-mute md:text-[24px]">/ {annual?"year":"month"}</button></p>
           <p className="mt-5 text-[15px] text-ink-2">
             <span className="num text-ink">{money(total * (annual?1:12))}</span> a {annual?"month":"year"} across {active.length} services
             {saved > 0 && <span key={saved} className="ml-3 inline-flex animate-rise items-center gap-1.5 text-primary"><span className="size-1.5 rounded-full bg-primary" />estimated savings <span className="num">{money(saved * 12)}</span>/yr</span>}
@@ -294,7 +302,7 @@ function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport,
       {/* Secondary: things that need a decision */}
       {attention.length > 0 && (
         <div className="mt-16 animate-rise md:mt-20" style={stagger(2)}>
-          <div className="between"><h2 className="heading">Worth a look <span className="num ml-1 text-mute">{attention.length}</span></h2><button className="link" onClick={()=>open('Discover')}>View all findings <ArrowRight/></button></div>
+          <div className="between attentionTitle"><h2 className="heading">Worth a look <span className="num ml-1 text-mute">{attention.length}</span></h2><button className="link" onClick={()=>open('Discover')}>View all findings <ArrowRight/></button></div>
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {attention.map((f,i)=><button key={f.key} className="spot" style={stagger(i+3)} onClick={()=>open('Investigation',f)}>
  <span className="identity"><SymbolFor f={f}/><span>{f.name}<small>{f.type}</small></span></span>
@@ -310,8 +318,8 @@ function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport,
               className="service fullRow grid animate-rise grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-3 border-b border-hairline py-4 transition-colors duration-200 sm:-mx-3 sm:grid-cols-[auto_1fr_auto_auto] sm:gap-x-4 sm:rounded-lg sm:border-transparent sm:px-3 sm:hover:bg-soft">
               <Brand s={s}/>
               <div className={`min-w-0 transition-opacity duration-300 ${off ? 'opacity-50' : ''}`}>
-                <button onClick={()=>open("Details",s)} className="truncate font-normal clickname opener">{titleFor(s)}</button>
-                <p className="truncate text-[13px] text-mute">
+                <button onClick={()=>open("Details",s)} className="font-normal clickname opener">{titleFor(s)}</button>
+                <p className="serviceMeta text-[13px] text-mute">
                   {s.archived&&working(st)?'No recent charges':off ? (st==='excluded'?'Excluded':'Cancelled') : st==='later'?'Review later':st==='pending'?'Cancellation pending':st === 'keep' ? <>Keeping · next <span className="num">{fmtDate(s.nextDate)}</span></> : <><span className="capitalize">{s.cadence}</span> · next <span className="num">{fmtDate(s.nextDate)}</span></>}
                   {s.priceIncrease && !off && <span className="text-ruby"> · price up</span>}
                 </p>
@@ -335,7 +343,7 @@ function CancelFlow({sub,onClose,onDone,onPending}:any) {
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
   const [leaving, setLeaving] = useState(false);
-  const close = (after = onClose) => { if (leaving) return; setLeaving(true); setTimeout(after, 200); };
+  const close = (after = onClose) => { if (leaving) return; setLeaving(true); setTimeout(after, reduced()?0:200); };
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('keydown', k);
@@ -366,7 +374,7 @@ function CancelFlow({sub,onClose,onDone,onPending}:any) {
           <h2 className="display-lg">{steps[step].t}</h2>
           <p className="mt-3 text-[16px] leading-relaxed text-ink-2">{steps[step].b}</p>
         </div>
-        <div className="mt-6 grid grid-cols-2 gap-2 sm:flex sm:justify-between">
+        <div className="cancelActions mt-6 grid grid-cols-2 gap-2 sm:flex sm:justify-between">
           <button className="btn-ghost" onClick={step ? () => move(-1) : () => close()}>{step ? 'Back' : 'Not now'}</button>
           {step < 2 ? <button className="btn-primary" onClick={() => move(1)}>Continue</button>
             : <><button className="btn-outline" onClick={()=>close(onPending)}>Pending</button><button className="btn-primary" onClick={() => close(onDone)}>Mark as cancelled</button></>}
@@ -377,7 +385,19 @@ function CancelFlow({sub,onClose,onDone,onPending}:any) {
 }
 
 function Research() {
-  const W = 600, H = 160, pts = journey.map((j, i) => [40 + (i * (W - 80)) / (journey.length - 1), H - 24 - (j.feel - 1) * ((H - 48) / 4)]);
+  const chart=useRef<HTMLDivElement>(null)
+  const [W,setWidth]=useState(600)
+  useLayoutEffect(()=>{
+    const el=chart.current!
+    const resize=()=>setWidth(Math.max(1,el.clientWidth))
+    resize()
+    const observer=new ResizeObserver(resize)
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[])
+  const compact=W<600, H=compact?144:Math.round(W*160/600)
+  const step=(W+(compact?0:12))/journey.length
+  const pts=journey.map((j,i)=>[(i+.5)*step-(compact?0:6), H*.85-(j.feel-1)*H*.175]);
   const path = pts.map(([x, y], i) => (i ? `L${x},${y}` : `M${x},${y}`)).join(' ');
   const peak = journey.findIndex((j) => j.key);
   return (
@@ -393,11 +413,11 @@ function Research() {
           <h2 className="heading !text-white">Emotional journey</h2>
           <span className="text-[13px] text-subdued">How participants felt, stage by stage</span>
         </div>
-        <div className="relative -mx-6 mt-8 overflow-x-auto px-6 sm:mx-0 sm:px-0">
-          <div className="min-w-[600px]">
-            <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible">
-              {[0, 1, 2, 3, 4].map((k) => <line key={k} x1="0" x2={W} y1={24 + k * ((H - 48) / 4)} y2={24 + k * ((H - 48) / 4)} stroke="white" strokeOpacity="0.06" />)}
-              <path d={path} fill="none" stroke="#665efd" strokeWidth="2" pathLength={1} strokeDasharray="1" style={{ animation: 'draw 1.6s var(--ease-out) 0.3s both' }} />
+        <div className="relative mt-8" ref={chart}>
+          <div className={compact?'journeyCompact':''}>
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible" role="img" aria-label={journey.map(j=>j.stage+' '+j.feel+' of 5').join(', ')}>
+              {[0, 1, 2, 3, 4].map((k) => <line key={k} x1="0" x2={W} y1={H*(.15+k*.175)} y2={H*(.15+k*.175)} stroke="white" strokeOpacity="0.06" />)}
+              <path className="journeyLine" d={path} fill="none" stroke="#665efd" strokeWidth="2" strokeLinejoin="round" />
               {pts.map(([x, y], i) => (
                 <g key={i} style={{ animation: `fade 0.4s ease ${0.4 + i * 0.2}s both` }}>
                   {i === peak && <circle cx={x} cy={y} r="16" fill="#533afd" opacity="0.35" />}
@@ -405,11 +425,12 @@ function Research() {
                 </g>
               ))}
             </svg>
+            {compact&&<div className="stageTicks" aria-hidden>{journey.map((j,i)=><span key={j.stage}>0{i+1}</span>)}</div>}
             <ol className="mt-4 grid grid-cols-6 gap-3">
               {journey.map((j, i) => (
                 <li key={j.stage} className="animate-rise" style={stagger(i + 3)}>
-                  <p className={`text-[14px] font-normal ${j.key ? 'text-white' : 'text-subdued'}`}>{j.stage}</p>
-                  <p className={`mt-1 text-[12px] leading-snug ${j.key ? 'text-white/80' : 'text-subdued/60'}`}>{j.text}</p>
+                  <p className={`text-[14px] font-normal ${j.key ? 'text-white' : 'text-subdued'}`}>{compact&&<span className="stageIndex" aria-hidden>0{i+1}</span>}{j.stage}</p>
+                  <p className={`mt-1 text-[12px] leading-snug ${j.key ? 'text-white/80' : 'text-subdued'}`}>{j.text}</p>
                 </li>
               ))}
             </ol>
@@ -447,9 +468,15 @@ const addDays=(s:string,n:number)=>iso(new Date(Date.parse(s)+n*86400000))
 const monthStart=(s:string)=>s.slice(0,8)+'01'
 const stateLabel=(st:string)=>({active:'Active',keep:'Keeping',later:'Review later',pending:'Cancellation pending',excluded:'Excluded',cancelled:'Cancelled'}[st]||'Active')
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+// Size a growing amount from its final tabular digits so counting doesn't change the layout.
+function AmountDigits({value,target}:{value:number,target:number}){
+ const [whole,cents]=money(value).split('.')
+ const width=Array.from(money(target)).reduce((w,c)=>w+(/[.,]/.test(c)?.3:.64),.16)
+ return <span className="amountDigits" style={{fontSize:'min(1em, '+(100/width).toFixed(3)+'cqi)'}}>{whole}<span className="text-mute">.{cents}</span></span>
+}
 function Total({n,label,compact=false}:any){
- const val=useCountUp(n),[a,b]=money(val).split('.')
- return <div className={'figure-xl total '+(compact?'compact':'')} aria-label={money(n)+' '+(label||'')}>{a}<span className="text-mute">.{b}</span>{label&&<small>{label}</small>}</div>
+ const val=useCountUp(n)
+ return <div className={'figure-xl total '+(compact?'compact':'')} aria-label={money(n)+' '+(label||'')}><AmountDigits value={val} target={n}/>{label&&<small>{label}</small>}</div>
 }
 function Nav({go,page,mode,leave,tab}:any){
  const [sc,set]=useState(false),[show,S]=useState(false)
@@ -466,25 +493,35 @@ function Nav({go,page,mode,leave,tab}:any){
  bar.style.opacity='1'
  }
  measure();const observer=new ResizeObserver(measure);observer.observe(nav)
+ nav.querySelectorAll('button').forEach(button=>observer.observe(button))
  return()=>observer.disconnect()
  },[tab])
+ useEffect(()=>{
+  if(!show)return
+  const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){S(false);document.querySelector<HTMLButtonElement>('.narrowmenu')?.focus()}}
+  const outside=(e:Event)=>{if(!(e.target as Element)?.closest('.top'))S(false)}
+  document.addEventListener('keydown',close)
+  document.addEventListener('pointerdown',outside)
+  document.addEventListener('focusin',outside)
+  return ()=>{document.removeEventListener('keydown',close);document.removeEventListener('pointerdown',outside);document.removeEventListener('focusin',outside)}
+ },[show])
  const navigate=t=>{S(false);go(t)}
  return <><header className={'top '+(sc||show?'scrolled':'')}><div className="topinner">
  <button className="word" onClick={()=>navigate('Subscriptions')}><i/>Found it</button>
- <nav ref={rail} aria-label="Main" className="desknav"><i className="indicator" aria-hidden/>{mainPages.map(t=><button key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}>{t}</button>)}</nav>
+ <nav ref={rail} aria-label="Main" className="desknav"><i className="indicator" aria-hidden/>{mainPages.map(t=><button data-label={t} key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}><span>{t}</span></button>)}</nav>
  <div className="rowActions">
- <button className="desklink" onClick={()=>navigate('Research')}>Research</button>
+ <button className="desklink" aria-current={page==='Research'?'page':undefined} onClick={()=>navigate('Research')}>Research</button>
  <button className="iconBtn" aria-label="Settings" title="Settings" onClick={()=>navigate('Settings')}><Settings2/></button>
  <button className="btn-secondary exit" onClick={leave}>{mode==='sample'?'Exit sample':mode==='vault'?'Lock vault':'End session'}</button>
  <button className="iconBtn narrowmenu" onClick={()=>S(!show)} aria-label="Menu" aria-expanded={show}>{show?<X/>:<Menu/>}</button></div></div>
- {show&&<div className="mobileextra animate-fade"><button className="btn-ghost" onClick={()=>navigate('Research')}>Research</button><button className="btn-ghost" onClick={()=>navigate('Changes')}>Statement changes</button></div>}</header>
+ {show&&<div className="mobileextra animate-fade"><button className="publicLink" onClick={()=>navigate('Research')}>Research</button><button className="publicLink" onClick={()=>navigate('Changes')}>Statement changes</button></div>}</header>
  <nav className="bottomnav" aria-label="Mobile">{mainPages.map((t,i)=>{let Icon=[List,Compass,CalendarDays,ChartNoAxesCombined,PiggyBank][i];return <button key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}><Icon/>{t}</button>})}</nav></>
 }
 function MenuButton({icon,label,children}:any){
  const el=useRef<HTMLDetailsElement>(null)
  useEffect(()=>{const click=e=>{if(el.current&&!el.current.contains(e.target))el.current.open=false};const esc=e=>{if(e.key==='Escape'&&el.current?.open){el.current.open=false;el.current.querySelector('summary')?.focus()}}
  window.addEventListener('pointerdown',click);window.addEventListener('keydown',esc);return()=>{window.removeEventListener('pointerdown',click);window.removeEventListener('keydown',esc)}},[])
- return <details className="popup" ref={el} onToggle={e=>{
+ return <details className="popup" ref={el} onBlur={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onToggle={e=>{
  const box=e.currentTarget,menu=box.querySelector<HTMLElement>('.choices')!
  if(!box.open)return
  const r=box.getBoundingClientRect(),bw=document.documentElement.clientWidth
@@ -492,14 +529,17 @@ function MenuButton({icon,label,children}:any){
  const above=r.top-88,below=innerHeight-r.bottom-(bw<900?90:15),up=below<menu.scrollHeight&&above>below
  menu.style.top=up?'auto':'calc(100% + 5px)';menu.style.bottom=up?'calc(100% + 5px)':'auto'
  menu.style.maxHeight=Math.max(115,Math.min(320,up?above:below))+'px'
- }}><summary aria-label={label} title={label}>{icon}<span>{label}</span></summary><div className="choices animate-fade" onClick={e=>{if((e.target as Element).closest('button'))el.current!.open=false}}>{children}</div></details>
+ menu.style.transformOrigin=(r.left+r.width/2-menu.getBoundingClientRect().left)+'px '+(up?'bottom':'top')
+ }}><summary aria-label={label} title={label}>{icon}<span>{label}</span></summary><div className="choices animate-fade" onClick={e=>{if((e.target as Element).closest('button')&&el.current){el.current.open=false;el.current.querySelector('summary')?.focus({preventScroll:true})}}}>{children}</div></details>
 }
 function Toolbar({subs,shown,go,sort,setSort,params,P}:any){
  const {q,filter,cycle,cat,search}=params
+ const searchButton=useRef<HTMLButtonElement>(null)
+ const closeSearch=()=>{P({q:'',search:false});searchButton.current?.focus()}
  const filters=['All','Active','Kept','Review later','Pending','Cancelled','Excluded']
  return <><div className="ledgerHead"><h2 className="heading">All subscriptions <span className="num ml-1 text-mute">{subs.length}</span></h2>
  <div className="tools">
- <button title="Search" aria-label="Search subscriptions" className="iconBtn" onClick={()=>P({search:!search,q:''})}><Search/></button>
+ <button ref={searchButton} aria-expanded={search} title="Search" aria-label="Search subscriptions" className="iconBtn" onClick={()=>P({search:!search,q:''})}><Search/></button>
  <MenuButton icon={<SlidersHorizontal/>} label="Filter">
  <Choose label="Status" choices={filters} value={filter} set={i=>P({filter:i})}/>
  <Choose label="Frequency" choices={['All',...cycles]} value={cycle} set={i=>P({cycle:i})}/>
@@ -508,7 +548,7 @@ function Toolbar({subs,shown,go,sort,setSort,params,P}:any){
  <MenuButton label="Sort" icon={<ArrowDownUp/>}>{['Highest monthly cost','Next renewal','Service name','Lowest monthly cost'].map((t,i)=><button key={t} onClick={()=>setSort(i)}>{t}{sort===i&&<Check/>}</button>)}</MenuButton>
  <button className="new" onClick={()=>go('Add')}><Plus/>Add</button>
  </div></div>
- {search&&<div className="searchbar animate-fade"><Search/><input autoFocus value={q} placeholder="Try “AI tools over 20” or “due in 14 days”" aria-label="Find a subscription" onChange={e=>P({q:e.target.value})} onKeyDown={e=>{if(e.key==='Escape')P({q:'',search:false})}}/><button aria-label="Close search" onClick={()=>P({q:'',search:false})}><X/></button></div>}
+ {search&&<div className="searchbar animate-fade"><Search/><input autoFocus value={q} placeholder="Try “AI tools over 20” or “due in 14 days”" aria-label="Find a subscription" onChange={e=>P({q:e.target.value})} onKeyDown={e=>{if(e.key==='Escape')closeSearch()}}/><button aria-label="Close search" onClick={closeSearch}><X/></button></div>}
  {!!(filter||cycle||cat)&&<div className="between fine pad">{shown.length} matching services<button className="link" onClick={()=>P({filter:0,cycle:0,cat:0})}>Clear filters</button></div>}
  {!shown.length&&<p className="pad fine">No matching services. Try another search or add a missing subscription.</p>}</>
 }
@@ -548,16 +588,20 @@ function Renewals({all,asof,go,p,P,data}:any){
 function Plot({bars,pick,selected,detail=false}:any){
  const [hover,H]=useState<number|null>(null),i=hover??selected,peak=Math.max(...bars.map(b=>b.v),1)*1.17
  if(!bars.length)return <p className="fine">No recorded payments yet.</p>
- let coords=bars.map((b,k)=>[Math.round(k*800/Math.max(1,bars.length-1)),Math.round(164-160*b.v/peak)])
+ let coords=bars.map((b,k)=>[bars.length===1?400:Math.round(k*800/(bars.length-1)),Math.round(164-160*b.v/peak)])
  let path=coords.map(([x,y],k)=>k?(detail?'H'+x+' V'+y:'L'+x+' '+y):'M'+x+' '+y).join(' '),point=coords[i]||coords.at(-1)
  return <div className="plot" onMouseLeave={()=>H(null)}>
  <svg viewBox="0 0 800 165" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="purple" x1="0" x2="0" y1="0" y2="1"><stop stopColor="#533afd" stopOpacity=".15"/><stop offset="1" stopColor="#533afd" stopOpacity=".01"/></linearGradient></defs>
- {[1,42,83,124,164].map(y=><path key={y} stroke="#e3e8ee" strokeDasharray={y===164?'':'4 5'} d={'M0 '+y+'H800'}/>)}
- <path className="animate-fade" d={path+' V164 H0Z'} fill="url(#purple)"/>
- <path d={path} pathLength="1" fill="none" stroke="#533afd" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeDasharray="1" style={{animation:'draw 1.2s var(--ease-out) both'}}/>
- <path d={'M'+point[0]+' '+point[1]+'V164'} stroke="#533afd" strokeDasharray="3 3"/></svg>
- {bars.map((b,k)=><button key={b.label+k} aria-label={b.label+' '+money(b.v)} aria-pressed={k===selected} style={{left:coords[k][0]/8+'%',width:(96/bars.length)+'%'}} onMouseEnter={()=>H(k)} onFocus={()=>H(k)} onBlur={()=>H(null)} onClick={()=>{pick(k);H(null)}}><i style={{top:coords[k][1]/1.65+'%'}} className={i===k?'dot':''}/><small>{bars.length>8?b.short.slice(0,1):b.short}</small></button>)}
- {hover!=null&&bars[hover]&&<span className="bubble" style={{left:'clamp(80px,'+point[0]/8+'%,calc(100% - 80px))',top:point[1]/1.65+'%'}}>{bars[i].label} · {money(bars[i].v)}</span>}
+ {[1,42,83,124,164].map(y=><path key={y} stroke="#e3e8ee" strokeDasharray={y===164?'':'4 5'} vectorEffect="non-scaling-stroke" d={'M0 '+y+'H800'}/>)}
+ {/* Reveal the fill and the solid line together. The stroke stays complete at any aspect ratio. */}
+ {bars.length>1&&<g className="plotReveal">
+ <path d={path+' V164 H0Z'} fill="url(#purple)"/>
+ <path d={path} fill="none" stroke="#533afd" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round"/>
+ </g>}
+ <path d={'M'+point[0]+' '+point[1]+'V164'} stroke="#533afd" strokeDasharray="3 3" vectorEffect="non-scaling-stroke"/></svg>
+ {bars.map((b,k)=><button key={b.label+k} aria-label={b.label+' '+money(b.v)} aria-pressed={k===selected} style={{left:coords[k][0]/8+'%',width:'min(100%, '+(100/Math.max(1,bars.length-1))+'%)'}} onPointerEnter={e=>{if(e.pointerType==='mouse')H(k)}} onFocus={e=>{if(e.target.matches(':focus-visible'))H(k)}} onBlur={()=>H(null)} onKeyDown={e=>{if(e.key==='Escape')H(null)
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();const next=e.key==='ArrowRight'?e.currentTarget.nextElementSibling:e.currentTarget.previousElementSibling;if(next instanceof HTMLButtonElement)next.focus()}}} onClick={e=>{pick(k);H(e.detail===0?k:null)}}><i style={{top:coords[k][1]/1.65+'%'}} className={i===k?'dot':''}/><small>{bars.length>8?b.short.slice(0,1):b.short}</small></button>)}
+ {hover!=null&&bars[hover]&&<span className="bubble" style={{left:point[0]/8+'%',transform:'translateX(-'+point[0]/8+'%)',top:point[1]/1.65+'%'}}>{bars[i].label} · {money(bars[i].v)}</span>}
  </div>
 }
 
@@ -613,7 +657,7 @@ function Detail({s,go,mark,cancel,status}:any){
  const [chosen,K]=useState(0),payments=(s.base||s.charges).slice(-12)
  const bars=payments.map(t=>({short:short(t.date),label:long(t.date),v:t.amount}))
  const active=working(status)&&!s.archived
- return <><div className="between detailTitle"><div className="identity"><Brand s={s}/><h1 className="display-lg">{titleFor(s)}</h1></div><button className="btn-outline" onClick={()=>go('Edit',s)}>Edit subscription</button></div>
+ return <><div className={'between detailTitle'+(titleFor(s).length>18?' longTitle':'')}><div className="identity"><Brand s={s}/><h1 className="display-lg">{titleFor(s)}</h1></div><button className="btn-outline" onClick={()=>go('Edit',s)}>Edit subscription</button></div>
  <Links go={go} s={s} items={[['Timeline','Timeline',HistoryIcon],['Plan','Plan, sharing & payment',Users]]}/><div className="split detail"><section><Total n={s.amount} label={'/ '+per[s.cadence]}/><p>{money(s.monthly)} monthly · {money(s.monthly*12)} yearly</p>
  {bars.length>0&&<><Plot detail bars={bars} selected={bars.length-1-chosen} pick={k=>K(bars.length-1-k)}/><p className="fine">{bars.at(-1-chosen).label} · {money(bars.at(-1-chosen).v)}</p></>}
  {s.steps?.length>1&&<div className="pad"><PriceSteps s={s}/></div>}{false&&s.priceIncrease&&<p className="change"><ArrowUpRight/>From {money(s.previousAmount)} to {money(s.amount)} on {long(s.changedOn)}. That adds {money((s.amount-s.previousAmount)*12*factor(s.cadence))} per year.</p>}
@@ -771,7 +815,7 @@ export default function App(){
  {page==='Save'&&<form className="editor panel formBlock narrow" onSubmit={savePassword}><p>Use at least eight characters. Lost passphrases cannot be recovered.</p>{session&&<label>Current passphrase<input required type="password" name="old" className="input"/></label>}<label>New passphrase<input type="password" required minLength={8} className="input" name="pass"/></label><label>Confirm passphrase<input type="password" required name="repeat" className="input"/></label><button className="btn-primary">Save vault</button></form>}
  </section>}
  return <div className={'relative min-h-screen overflow-x-clip '+(ready?'workspace':'')}><Mesh/>
- {ready?<Nav go={go} page={page} tab={mainPages.includes(tab)?tab:''} mode={mode} leave={lock}/>:<Header view={page==='Research'?'research':'home'} go={v=>go(v==='research'?'Research':locked?'Vault':'Import')} onLock={locked?undefined:lock}/>}
+ {ready?<Nav go={go} page={page} tab={page!=='Research'&&mainPages.includes(tab)?tab:''} mode={mode} leave={lock}/>:<Header view={page==='Research'?'research':'home'} go={v=>go(v==='research'?'Research':locked?'Vault':'Import')} onLock={locked?undefined:lock}/>}
  <main key={routeNow.seq} tabIndex={-1} className="relative mx-auto max-w-[1080px] px-4 pb-24 sm:px-6">{screen()}</main>
  <footer className="relative border-t border-hairline px-6 py-10 text-center text-[13px] text-mute">{locked||session?'Found it runs entirely in your browser. Statements are encrypted on-device and never uploaded.':mode==='sample'?'Sample data · Changes disappear when you exit.':'Temporary session · Nothing is saved.'}</footer>
  {cancel&&<CancelFlow sub={cancel} onClose={()=>C('')} onDone={()=>mark(cancel.id,'cancelled')} onPending={()=>mark(cancel.id,'pending')}/>}
@@ -818,7 +862,7 @@ function Discover({go,data,report,p,P,mode}){
  <h1 className="figure-xl">{open.length||'All clear'}<span>{open.length?' to review':''}</span></h1>
  <p className="dIntro">{open.length?countTitle(views[1].length,'confirmed finding')+' · '+views[2].length+' worth checking · '+views[3].length+' need input':'No open findings. Import another statement to check for changes.'}</p></div>
  <button className="driftLink" onClick={()=>go('Drift')}><span><ChartNoAxesColumn/>Price changes <ArrowRight/></span><strong>{change<0?'−':change>0?'+':''}{money(Math.abs(change))}<small> / month</small></strong><small>First recorded rates to latest</small></button></div>
- <div className="dTools"><div className="tabstrip">{['All open',...levels,'Reviewed'].map((t,i)=><button key={t} aria-pressed={p.filter===i} onClick={()=>P({filter:i})}>{t} <span>{views[i].length}</span></button>)}</div>
+ <div className="dTools"><div className="tabstrip" role="group" aria-label="Filter findings">{['All open',...levels,'Reviewed'].map((t,i)=><button key={t} aria-pressed={p.filter===i} onClick={e=>{P({filter:i});e.currentTarget.scrollIntoView({inline:'nearest',block:'nearest',behavior:reduced()?'instant':'smooth'})}}>{t} <span>{views[i].length}</span></button>)}</div>
  <div className="rowActions"><button className="link" onClick={()=>go('Review')}><ReceiptText/> Monthly review</button><button className="link" onClick={()=>go('History')}><HistoryIcon/> Import history</button></div></div>
  {list.map(f=><FindingRow key={f.key} f={f} go={go}/>)}
  {!list.length&&<p className="pad">Nothing in this view yet.</p>}
@@ -993,7 +1037,7 @@ function Methods({data,all,go}){
 }
 function Plan({s,data,update,asof}){
  const o=opt(data,s),[v,V]=useState({method:o.method||'',annual:o.annual??(s.cadence==='yearly'?s.amount:''),monthly:o.monthly??(s.cadence==='monthly'?s.amount:''),payer:o.payer||'',expected:o.expected||'',received:o.received||'',logo:o.logo||''})
- const field=(k,label,num=true,placeholder='')=><label>{label}<input className="input" type={num?'number':'text'} value={v[k]} maxLength={48} min={0} step=".01" max={k==='expected'?s.amount:99999999} placeholder={placeholder} onChange={e=>V({...v,[k]:e.target.value})}/></label>
+ const field=(k,label,num=true,placeholder='')=><label>{label}<input className="input" aria-describedby={k==='method'?'payment-hint':undefined} type={num?'number':'text'} value={v[k]} maxLength={48} min={0} step=".01" max={k==='expected'?s.amount:99999999} placeholder={placeholder} onChange={e=>V({...v,[k]:e.target.value})}/></label>
  const [logoError,LE]=useState('')
  async function addLogo(e){
   let f=e.target.files?.[0];if(!f)return
@@ -1007,14 +1051,14 @@ function Plan({s,data,update,asof}){
  const diff=12*v.monthly-v.annual
  return <><PageTitle kicker={s.name} title="Plan" tail="details."/>
  <div className="split equal newArea"><form className="editor formBlock" onSubmit={e=>{e.preventDefault();update({...data,options:{...data.options,[s.id]:v},meta:{...data.meta,[s.id]:{...data.meta?.[s.id],logo:v.logo}}},'Plan details saved','back')}}>
- {field('method','Payment label',false,s.charges.length?pay(s.charges.at(-1)):'e.g. Personal card')}<p className="fine">Use a nickname. Leave out account and card numbers.</p>
+ {field('method','Payment label',false,s.charges.length?pay(s.charges.at(-1)):'e.g. Personal card')}<p id="payment-hint" className="fine fieldHint">Use a nickname. Leave out account and card numbers.</p>
  <label>Brand logo<select className="input" value={v.logo} onChange={e=>V({...v,logo:e.target.value})}><option value="">Match automatically</option>{v.logo.startsWith("data:")&&<option value={v.logo}>Your uploaded logo</option>}{catalog.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
- <label className="link pngLink">Use a logo from this device<input className="sr-only" type="file" accept="image/png" onChange={addLogo}/></label>{logoError&&<p role="alert">{logoError}</p>}<h2 className="heading pad">Compare prices</h2><div className="fields">{field('monthly','Monthly price')}{field('annual','Annual price')}</div>
- <h2 className="heading pad">Shared subscription</h2>{field('payer','Shared with',false,'Name or group')}<div className="fields">{field('expected','Their share per bill')}{field('received','Received this bill')}</div>
+ <label className="link pngLink">Use a logo from this device<input className="sr-only" type="file" accept="image/png" onChange={addLogo}/></label>{logoError&&<p role="alert">{logoError}</p>}<h2 className="heading">Compare prices</h2><div className="fields">{field('monthly','Monthly price')}{field('annual','Annual price')}</div>
+ <h2 className="heading">Shared subscription</h2>{field('payer','Shared with',false,'Name or group')}<div className="fields">{field('expected','Their share per bill')}{field('received','Received this bill')}</div>
  <button className="btn-primary">Save details</button></form>
- <aside className="panel formBlock"><div className="identity"><Brand s={{...s,logo:v.logo}}/><h2 className="heading">{s.name}</h2></div><p className="fine">Your contribution per {per[s.cadence]}</p><Total n={Math.max(0,s.amount-v.received)} compact/>
+ <aside className="panel formBlock planSummary"><div className="identity"><Brand s={{...s,logo:v.logo}}/><h2 className="heading">{s.name}</h2></div><p className="fine">Your contribution per {per[s.cadence]}</p><Total n={Math.max(0,s.amount-v.received)} compact/>
  <p>{money(Math.max(0,+v.expected-v.received))} outstanding</p><p className="fine">These amounts apply to the current bill. Your bank total still reflects the full charge.</p>
- <h2 className="heading pad">Plan comparison</h2>{v.monthly&&v.annual?<><p>{money(v.monthly*12)} billed monthly over a year</p><p>{money(+v.annual)} paid annually</p><p>{diff===0?'Both plans cost the same.':(diff>0?'Annual':'Monthly')+' billing saves '+money(Math.abs(diff))+' a year.'}</p></>:<p className="fine">Enter both prices in {unit} to compare a full year.</p>}</aside></div></>
+ <h2 className="heading">Plan comparison</h2>{v.monthly&&v.annual?<><p>{money(v.monthly*12)} billed monthly over a year</p><p>{money(+v.annual)} paid annually</p><p>{diff===0?'Both plans cost the same.':(diff>0?'Annual':'Monthly')+' billing saves '+money(Math.abs(diff))+' a year.'}</p></>:<p className="fine">Enter both prices in {unit} to compare a full year.</p>}</aside></div></>
 }
 function Timeline({s,data,report}){
  let events=s.charges.map(t=>({date:t.date,title:'Payment',sub:pay(t)+' · '+(t.ref||t.description),amount:money(t.amount)}))
