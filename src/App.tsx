@@ -79,6 +79,15 @@ function Backup({session,data,restore}:any){
  {error&&<p role="alert">{error}</p>}</>
 }
 /* Signature gradient mesh: a skewed band of blurred blobs behind the hero, fading into white canvas. */
+function Orbit() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 100 100" fill="var(--color-primary)" aria-hidden="true" focusable="false">
+      <path d="M68.8 3.7A50 50 0 1 0 96.3 31.2Q85 36 76 28A34 34 0 1 1 72 24Q64 15 68.8 3.7Z"/>
+      <circle cx="84" cy="16" r="11"/>
+    </svg>
+  )
+}
+
 function Mesh() {
   return (
     <div aria-hidden className="mesh pointer-events-none absolute inset-x-0 -top-40 h-[560px] origin-top-left -skew-y-6 overflow-hidden sm:h-[640px]">
@@ -123,7 +132,7 @@ function Header({ view, go, onLock }: { view: View; go: (v: View) => void; onLoc
     <header className={`sticky top-0 z-20 transition-[background-color,box-shadow,backdrop-filter] duration-300 ${scrolled || open ? 'bg-white/85 shadow-1 backdrop-blur-md' : ''}`}>
       <div className="mx-auto flex max-w-[1080px] items-center justify-between px-4 py-3 sm:px-6 md:py-4">
         <button onClick={() => nav('home')} className="flex items-center gap-2 text-[20px] font-normal tracking-[-0.4px] text-ink">
-          <span className="relative size-5 rounded-full bg-primary"><span className="absolute inset-[5px] rounded-full bg-white" /></span>Found it
+          <Orbit/>Found it
         </button>
         <nav className="hidden items-center gap-1 md:flex">
           {link('home', 'Subscriptions')}{link('research', 'Research')}<Appearance/>
@@ -500,7 +509,7 @@ function Nav({go,page,mode,leave,tab}:any){
  },[show])
  const navigate=t=>{S(false);go(t)}
  return <><header className={'top '+(sc||show?'scrolled':'')}><div className="topinner">
- <button className="word" onClick={()=>navigate('Subscriptions')}><i/>Found it</button>
+ <button className="word" onClick={()=>navigate('Subscriptions')}><Orbit/>Found it</button>
  <nav ref={rail} aria-label="Main" className="desknav"><i className="indicator" aria-hidden/>{mainPages.map(t=><button data-label={t} key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}><span>{t}</span></button>)}</nav>
  <div className="rowActions">
  <button className="desklink" aria-current={page==='Research'?'page':undefined} onClick={()=>navigate('Research')}>Research</button>

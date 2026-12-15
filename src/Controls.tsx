@@ -1,7 +1,8 @@
 import React,{useState,useEffect,useLayoutEffect,useRef,useId,useMemo} from 'react'
 import {createPortal} from 'react-dom'
-import {ChevronDown,ChevronLeft,ChevronRight,Check,X,CalendarDays,Monitor,Sun,Moon,Search,Upload} from 'lucide-react'
+import {ChevronDown,ChevronLeft,ChevronRight,Check,X,CalendarDays,Sun,Moon,Search,Upload} from 'lucide-react'
 import catalog from './catalog.json'
+import {useAppearance, setAppearance, toggleAppearance} from './appearance'
 export const brands:Record<string,any>=catalog
 const all=Object.keys(brands).sort((a,b)=>brands[a].name.localeCompare(brands[b].name))
 const clean=(s='')=>s.normalize('NFKC').toLowerCase().replace(/\+/g,' plus ').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
@@ -35,19 +36,11 @@ export function Brand({s}:any){
  return <span aria-label={name} role="img" className="merchant monogram" style={{'--hue':seed%360} as React.CSSProperties}><span>{t.toUpperCase()}</span></span>
 }
 
-type Mode='Light'|'Dark'|'System'
-const prefs=()=>({mode:(document.documentElement.dataset.mode||'System') as Mode})
-function setAppearance(mode:Mode){
- let r=document.documentElement;r.dataset.mode=mode
- r.dataset.theme=(mode==='Dark'||(mode==='System'&&matchMedia('(prefers-color-scheme:dark)').matches))?'dark':'light'
- try{localStorage.setItem('found.appearance',JSON.stringify({mode}))}catch{}
- window.dispatchEvent(new Event('appearance'))
-}
 export function Appearance({full=false,mobile=false}){
- let [opt,S]=useState(prefs),{mode}=opt
- useEffect(()=>{let sync=()=>S(prefs());window.addEventListener('appearance',sync);return()=>window.removeEventListener('appearance',sync)},[])
- const modes:Mode[]=['Light','Dark','System'],icons={Light:Sun,Dark:Moon,System:Monitor},Icon=icons[mode]
- if(!full)return <button type="button" aria-label={'Appearance: '+mode+'. Change theme'} data-tip={'Appearance · '+mode} className={mobile?'modeMobile publicLink':'modeQuick iconBtn'} onClick={()=>setAppearance(modes[(modes.indexOf(mode)+1)%3])}><Icon size={17}/>{mobile&&'Appearance · '+mode}</button>
+ const mode = useAppearance()
+ const modes = ['Light','Dark'] as const
+ const Icon = mode === 'Dark' ? Moon : Sun
+ if(!full)return <button type="button" aria-label={'Appearance: '+mode+'. Change theme'} data-tip={'Appearance · '+mode} className={mobile?'modeMobile publicLink':'modeQuick iconBtn'} onClick={toggleAppearance}><Icon size={17}/>{mobile&&'Appearance · '+mode}</button>
  return <div className="appearance"><h2 className="heading">Appearance</h2>
  <div className="swatches">{modes.map(m=><button key={m} type="button" aria-pressed={m===mode} onClick={()=>setAppearance(m)}><i className={'swatch '+m}><b/><b/><b/></i>{m}</button>)}</div>
  </div>

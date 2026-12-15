@@ -69,7 +69,7 @@ button:disabled{opacity:.52}
 .topinner,.word,.rowActions,.desknav,.tools,.new,.identity,.seg,.serviceRow,.infoRow,.back,.textBtn,.pickMain,.pick,.ledgerHead,.iconBtn,.month button div,.payment,.searchbar,.popup summary,.choices button,.breakdown,.change{display:flex;align-items:center}
 .topinner{max-width:1080px;margin:auto;padding:16px 24px;justify-content:space-between;gap:16px}
 .word{font-size:20px;letter-spacing:-.4px;font-weight:400;gap:8px;white-space:nowrap}
-.word i{width:20px;height:20px;border:5px solid var(--purple);background:var(--cardBg,white);border-radius:50%}
+.word>svg{flex:none}
 .desknav{gap:6px}
 .textBtn,.tools button,.popup summary,.iconBtn,.new{min-height:40px;justify-content:center;gap:7px;border-radius:24px;padding:0 12px;font-weight:400;transition:color .18s,background .18s,transform .2s}
 .desknav button,.desklink,.publicLink{

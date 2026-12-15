@@ -14,22 +14,21 @@
     <script>
       (() => {
         const root = document.documentElement
-        const system = matchMedia('(prefers-color-scheme: dark)')
-        let mode = 'System'
+        let mode = 'Light'
         try {
           const saved = JSON.parse(localStorage.getItem('found.appearance') || '{}')
-          if (['Light', 'Dark', 'System'].includes(saved.mode)) mode = saved.mode
+          if (saved.mode === 'Dark') mode = 'Dark'
+          // Migrate legacy preferences once, without following future OS changes.
+          if (saved.mode === 'System') {
+            mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'Dark' : 'Light'
+            localStorage.setItem('found.appearance', JSON.stringify({mode}))
+          }
         } catch {}
+        const dark = mode === 'Dark'
         root.dataset.mode = mode
-        function sync() {
-          const current = root.dataset.mode
-          const dark = current === 'Dark' || (current === 'System' && system.matches)
-          root.dataset.theme = dark ? 'dark' : 'light'
-          document.querySelector('meta[name="theme-color"]').content = dark ? '#0d1019' : '#ffffff'
-        }
-        sync()
-        system.addEventListener('change', sync)
-        window.addEventListener('appearance', sync)
+        root.dataset.theme = dark ? 'dark' : 'light'
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#0d1019' : '#ffffff'
+        if (dark) document.querySelector('link[rel="icon"]').href = '/favicon-dark.svg'
       })()
     </script>
   </head>
