@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import {ChevronDown,ChevronLeft,ChevronRight,Check,X,CalendarDays,Sun,Moon,Search,Upload} from 'lucide-react'
 import catalog from './catalog.json'
 import {useAppearance, setAppearance, toggleAppearance} from './appearance'
-export const brands:Record<string,any>=catalog
+export const brands:Record<string,{name:string;cat:string;tone:string;src:string}>=catalog
 const all=Object.keys(brands).sort((a,b)=>brands[a].name.localeCompare(brands[b].name))
 const clean=(s='')=>s.normalize('NFKC').toLowerCase().replace(/\+/g,' plus ').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
 const lookup=new Map<string,string>()
@@ -27,12 +27,12 @@ export function brandKey(name=''){
 }
 const indexed=all.map(k=>[k,clean(brands[k].name+' '+k+' '+Object.keys(aliases).filter(x=>aliases[x]===k).join(' '))])
 const search=(q:string,cat='')=>{let exact=brandKey(q),words=clean(q).split(' ');return indexed.filter(([k,v])=>(!cat||brands[k].cat===cat)&&words.every(w=>v.includes(w))).map(([k])=>k).sort((a,b)=>Number(b===exact)-Number(a===exact))}
-export function Brand({s}:any){
+export function Brand({s}:{s:{name:string;logo?:string}}){
  let name=(s.name||'').trim(),key=s.logo||brandKey(name),record=brands[key]
  let uploaded=key.startsWith?.('data:image/png;base64,')
  if(uploaded||record)return <img className={'merchant '+(uploaded?'plate':record.tone)} alt="" src={uploaded?key:record.src}/>
  const words=clean(name).split(' ').filter(Boolean),t=words.length>1?words[0][0]+words.at(-1)![0]:Array.from(words[0]||name||'?').slice(0,2).join('')
- const seed=Array.from(String(clean(name)||name)).reduce((v,c:any)=>(Math.imul(v,31)+c.codePointAt(0))>>>0,7)
+ const seed=Array.from(String(clean(name)||name)).reduce((v,c)=>(Math.imul(v,31)+(c.codePointAt(0)??0))>>>0,7)
  return <span aria-label={name} role="img" className="merchant monogram" style={{'--hue':seed%360} as React.CSSProperties}><span>{t.toUpperCase()}</span></span>
 }
 
@@ -47,7 +47,8 @@ export function Appearance({full=false,mobile=false}){
 }
 
 // Styled top-layer panels avoid clipping inside scrollable filters and sheets.
-function Panel({anchor,close,label,wide=false,children}:any){
+type PickerProps={anchor:React.RefObject<HTMLButtonElement|null>;close:()=>void;label:string}
+function Panel({anchor,close,label,wide=false,children}:PickerProps & {wide?:boolean;children:React.ReactNode}){
  const box=useRef<HTMLDialogElement>(null)
  useLayoutEffect(()=>{
  let node=box.current!,trigger=anchor.current
@@ -67,30 +68,37 @@ function Panel({anchor,close,label,wide=false,children}:any){
  },[])
  return createPortal(<dialog className={'pickPanel '+(wide?'widePanel':'')} ref={box} aria-label={label} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{e.stopPropagation();if(e.target===box.current){let r=box.current!.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close()}}} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}}}><div className="pickTitle">{label}<button type="button" aria-label="Close" onClick={close}><X size={18}/></button></div>{children}</dialog>,document.body)
 }
-function Options({items,selected,choose,brand=false}:any){
+type OptionProps<K extends string|number>={
+ items:{id:K;label:string;sub?:string}[]
+ selected:K
+ choose:(key:K)=>void
+ brand?:boolean
+}
+function Options<K extends string|number>({items,selected,choose,brand=false}:OptionProps<K>){
  const ref=useRef<HTMLDivElement>(null),letters=useRef(''),stamp=useRef(0)
- function key(e:any){
+ function key(e:React.KeyboardEvent<HTMLDivElement>){
+ if(!(e.target instanceof HTMLElement))return
  let i=Number(e.target.dataset.index??-1),j=i
  if(e.key==='ArrowDown')j=Math.min(items.length-1,i+1)
  else if(e.key==='ArrowUp')j=Math.max(i-1,0)
  else if(e.key==='Home')j=0
  else if(e.key==='End')j=items.length-1
  else if(e.key.length===1&&e.key!==' '&&!e.ctrlKey&&!e.metaKey){
- letters.current=(Date.now()-stamp.current<700?letters.current:'')+e.key.toLowerCase();stamp.current=Date.now();j=items.findIndex((x:any)=>x.label.toLowerCase().startsWith(letters.current))
+ letters.current=(Date.now()-stamp.current<700?letters.current:'')+e.key.toLowerCase();stamp.current=Date.now();j=items.findIndex(x=>x.label.toLowerCase().startsWith(letters.current))
  }else return
  e.preventDefault();(ref.current?.children[j] as HTMLElement)?.focus()
  }
- let active=Math.max(0,items.findIndex((x:any)=>x.id===selected))
- return <div ref={ref} className="optionList" role="listbox" aria-label={brand?'Merchant logos':'Options'} onKeyDown={key}>{items.map(({id,label,sub}:any,i:number)=><button key={id} data-index={i} type="button" tabIndex={active===i?0:-1} role="option" aria-selected={id===selected} onClick={()=>choose(id)}>{brand&&id&&<Brand s={{name:label,logo:id}}/>}<span>{label}{sub&&<small>{sub}</small>}</span>{id===selected&&<Check size={16}/>}</button>)}</div>
+ let active=Math.max(0,items.findIndex(x=>x.id===selected))
+ return <div ref={ref} className="optionList" role="listbox" aria-label={brand?'Merchant logos':'Options'} onKeyDown={key}>{items.map(({id,label,sub},i)=><button key={id} data-index={i} type="button" tabIndex={active===i?0:-1} role="option" aria-selected={id===selected} onClick={()=>choose(id)}>{brand&&typeof id==="string"&&id&&<Brand s={{name:label,logo:id}}/>}<span>{label}{sub&&<small>{sub}</small>}</span>{id===selected&&<Check size={16}/>}</button>)}</div>
 }
-export function Choose({label,choices,value,set}:any){
- let [open,O]=useState(false),anchor=useRef(null),id=useId()
+export function Choose({label,choices,value,set}:{label:string;choices:string[];value:number;set:(index:number)=>void}){
+ let [open,O]=useState(false),anchor=useRef<HTMLButtonElement>(null),id=useId()
  return <div className="control"><span id={id}>{label}</span><button ref={anchor} className="input trigger" aria-labelledby={id+' '+id+'v'} type="button" aria-expanded={open} aria-haspopup="dialog" onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();e.currentTarget.click()}}} onClick={()=>O(true)}><span id={id+'v'}>{choices[value]??'Choose'}</span><ChevronDown size={16}/></button>
  <input type="hidden" name={label} value={value??''}/>
  {open&&<Panel label={label} anchor={anchor} close={()=>O(false)}><Options items={choices.map((label:string,id:number)=>({id,label}))} selected={value} choose={(i:number)=>{set(i);O(false)}}/></Panel>}</div>
 }
-export function LogoPicker({name,value,set,recent=[]}:any){
- const [open,O]=useState(false),[q,Q]=useState(''),[cat,C]=useState(''),anchor=useRef(null)
+export function LogoPicker({name,value,set,recent=[]}:{name:string;value:string;set:(key:string)=>void;recent?:string[]}){
+ const [open,O]=useState(false),[q,Q]=useState(''),[cat,C]=useState(''),anchor=useRef<HTMLButtonElement>(null)
  const suggested=brandKey(name),custom=value?.startsWith('data:')
  let ids=useMemo(()=>open?search(q,cat):[],[q,cat,open])
  let picks=[...new Set([suggested,...recent].filter(k=>brands[k]))].slice(0,5)
@@ -102,7 +110,9 @@ export function LogoPicker({name,value,set,recent=[]}:any){
  {items.length?<Options key={cat+q} brand items={items} selected={value} choose={(k:string)=>{set(k);O(false)}}/>:<p className="fine pad">No match. Try another name or upload a PNG in Plan details.</p>}</Panel>}</div>
 }
 
-export function Suggest({sources,initial='',onValue,...props}:any){
+export function Suggest({sources,initial='',onValue,...props}:React.InputHTMLAttributes<HTMLInputElement> & {
+ sources?:string[];initial?:string;onValue?:(value:string)=>void
+}){
  let [term,T]=useState(initial),[show,S]=useState(false),[pos,P]=useState(-1),id=useId(),el=useRef<HTMLInputElement>(null)
  const results=useMemo(()=>!show?[]:sources?sources.filter((s:string)=>s.toLowerCase().includes(term.toLowerCase())).slice(0,8):term.trim()?search(term).slice(0,10):[],[show,term,sources])
  function pick(i:number){let k=results[i];if(k===undefined)return
@@ -120,13 +130,16 @@ const ym=(d:Date)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')
 const dateOf=(s:string)=>new Date(s.slice(0,7)+'-01T12:00:00')
 const months=Array.from({length:12},(_,i)=>new Date(2020,i).toLocaleString('en-US',{month:'short'}))
 const pretty=(v:string)=>dateOf(v).toLocaleDateString('en-US',{month:'long',year:'numeric'})
-function Calendar({anchor,label,close,choose,val,min='',max='',available,days}:any){
+function Calendar({anchor,label,close,choose,val,min='',max='',available,days}:PickerProps & {
+ choose:(date:string)=>void;val:string;min?:string;max?:string;available?:string[];days?:boolean
+}){
  let today=ym(new Date()),start=val||((min&&today<min)?min:(max&&today>max)?max:today)
  const [cursor,C]=useState(start.slice(0,7)),[years,Y]=useState(!days)
  let base=dateOf(cursor),y=base.getFullYear(),m=base.getMonth(),lo=available?.at(-1)?.slice(0,7)||min.slice(0,7)||'0001-01',hi=available?.[0]?.slice(0,7)||max.slice(0,7)||'9999-12'
  function move(n:number){C(ym(new Date(y,m+(years?12:1)*n,1)))}
- function arrows(e:any){
- let n=years?3:7,delta=({ArrowLeft:-1,ArrowRight:1,ArrowUp:-n,ArrowDown:n} as any)[e.key];if(!delta)return
+ function arrows(e:React.KeyboardEvent<HTMLDivElement>){
+ if(!(e.target instanceof HTMLButtonElement))return
+ let n=years?3:7,delta=({ArrowLeft:-1,ArrowRight:1,ArrowUp:-n,ArrowDown:n} as Record<string,number>)[e.key];if(!delta)return
  e.preventDefault();let b=e.currentTarget.querySelectorAll('button'),i=Array.from(b).indexOf(e.target)+delta
  while(b[i]?.disabled)i+=delta;b[i]?.focus()
  }
@@ -141,30 +154,32 @@ function Calendar({anchor,label,close,choose,val,min='',max='',available,days}:a
  const stamp=cursor+'-'+String(i+1).padStart(2,'0')
  return <button key={stamp} type="button" style={i===0?{gridColumnStart:base.getDay()+1}:undefined} aria-label={stamp} aria-pressed={stamp===val} disabled={stamp<min||!!max&&stamp>max} onClick={()=>choose(stamp)}>{i+1}</button>
  })}</div>}
- {available?.length>0&&<button type="button" className="calendarFoot" onClick={()=>choose(available[0])}>Latest available · {pretty(available[0])}</button>}
+ {available&&available.length>0&&<button type="button" className="calendarFoot" onClick={()=>choose(available[0])}>Latest available · {pretty(available[0])}</button>}
  {days&&<button type="button" className="calendarFoot" onClick={()=>choose('')}>Clear date</button>}
  </Panel>
 }
-export function DateField({name,label,value,onValue,initial,min='',max='',required=true}:any){
- let [v,V]=useState(initial||''),[open,O]=useState(false),[error,E]=useState(false),anchor=useRef(null),input=useRef<HTMLInputElement>(null),val=value??v
+export function DateField({name,label,value,onValue,initial,min='',max='',required=true}:{
+ name:string;label:string;value?:string;onValue?:(date:string)=>void;initial?:string;min?:string;max?:string;required?:boolean
+}){
+ let [v,V]=useState(initial||''),[open,O]=useState(false),[error,E]=useState(false),anchor=useRef<HTMLButtonElement>(null),input=useRef<HTMLInputElement>(null),val=value??v
  const bad=!!val&&((!!min&&val<min)||(!!max&&val>max))
  useLayoutEffect(()=>{input.current?.setCustomValidity(bad?'Choose a date within the allowed period.':'')},[bad])
  const choose=(s:string)=>{V(s);E(false);onValue?.(s);O(false)
  const field=input.current!;field.value=s;field.dispatchEvent(new Event('input',{bubbles:true}))}
  return <div className="control"><span>{label}</span><button type="button" aria-label={label+(val?', '+val:'')} ref={anchor} className="input trigger" aria-haspopup="dialog" onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();e.currentTarget.click()}}} aria-expanded={open} onClick={()=>O(true)}><span>{val?new Date(val+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'Choose date'}</span><CalendarDays size={16}/></button>
- <input ref={input} type="text" tabIndex={-1} autoComplete="off" className="dateValue" name={name} aria-label={label+' value'} value={val} onChange={()=>{}} required={required} onInvalid={e=>{e.preventDefault();E(true);(anchor.current as any)?.focus()}}/>
+ <input ref={input} type="text" tabIndex={-1} autoComplete="off" className="dateValue" name={name} aria-label={label+' value'} value={val} onChange={()=>{}} required={required} onInvalid={e=>{e.preventDefault();E(true);anchor.current?.focus()}}/>
  {(bad||error)&&<small role="alert">{bad?'Choose a date within the allowed period.':'Choose a date.'}</small>}
  {open&&<Calendar days {...{anchor,label,choose,val,min,max}} close={()=>O(false)}/>}</div>
 }
-export function MonthPicker({available,value,set,min}:any){
- const [open,O]=useState(false),anchor=useRef(null),label=available?'Review month':'Jump to month',i=available?.indexOf(value)
+export function MonthPicker({available,value,set,min}:{value:string;set:(date:string)=>void;available?:string[];min?:string}){
+ const [open,O]=useState(false),anchor=useRef<HTMLButtonElement>(null),label=available?'Review month':'Jump to month',i=available?.indexOf(value)??-1
  return <div className={available?'reviewPicker':'jumpPicker'}>
  {available&&<button type="button" className="iconBtn" disabled={i===available.length-1} onClick={()=>set(available[i+1])} aria-label="Previous available month"><ChevronLeft/></button>}
  <button ref={anchor} type="button" aria-label={label} aria-haspopup="dialog" onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();e.currentTarget.click()}}} aria-expanded={open} className={available?'input trigger':'iconBtn'} onClick={()=>O(true)}>{available?<><span>{pretty(value)}</span><ChevronDown size={16}/></>:<CalendarDays size={17}/>}</button>
  {available&&<button type="button" className="iconBtn" disabled={i<=0} onClick={()=>set(available[i-1])} aria-label="Next available month"><ChevronRight/></button>}
  {open&&<Calendar {...{anchor,label,available,min}} val={value} choose={(s:string)=>{set(s);O(false)}} close={()=>O(false)}/>}</div>
 }
-export function FileButton({label,accept,onChange}:any){
+export function FileButton({label,accept,onChange}:{label:string;accept:string;onChange:React.ChangeEventHandler<HTMLInputElement>}){
  const [file,F]=useState('')
  return <label className="fileControl">{label}<span className="input trigger"><Upload size={16}/><span>{file||'Choose file'}</span></span><input aria-label={label} className="sr-only" type="file" accept={accept} onChange={e=>{F(e.target.files?.[0]?.name||'');onChange(e)}}/></label>
 }

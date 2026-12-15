@@ -6,19 +6,62 @@ import { detect, parseCSV, type Sub, type Txn } from './lib/detect';
 import { SAMPLE_CSV } from './lib/sample';
 import { NOTE, interviews, journey } from './lib/research';
 
-import {working,factor,cycles,currencies,iso,next,items,read,convert,merge} from './lib/flow'
+import {working,factor,cycles,currencies,iso,next,items,read,convert,merge,findBalanceMismatch} from './lib/flow'
 
-type Data=any
+import type { Workspace as Data, Imported, Posting, Service, Detected, Finding, PriceChange, Report, PlanFields, Pricing, PlanOptions, Trial } from './lib/model'
+import type { ScanPage } from './lib/importer'
+import type { LucideIcon } from 'lucide-react'
+
+type Go = (page:string, target?:{id:string; nextDate?:string})=>void
+type Update = (data:Data, message?:string, where?:string, undoable?:boolean)=>Promise<void>
+type Mark = (key:string,status:string,date?:string)=>void
+type Cancel = (key:string)=>void
+type ReadStatement = (text:string,filename:string)=>void
+type ScanDraft = {csv:string;name:string;scans:ScanPage[]}
+type FileDraft = ReturnType<typeof read> & {filename:string}
+type Draft = {name:string;cost:number|string;cycle:number;date?:string}
+type Edit = PlanFields & Partial<Pricing>
+type PageProps = {
+  data:Data
+  report:Report
+  go:Go
+  update:Update
+  asof:string
+  id:string
+  page:string
+  all:Service[]
+  subs:Service[]
+  s?:Service
+}
+type Section<K extends keyof PageProps> = Pick<PageProps,K>
+type ViewState = {
+  Subscriptions:{filter:number;cycle:number;cat:number;q:string;search:boolean;order:number;annual:boolean;all?:boolean}
+  Discover:{filter:number}
+  Spending:{index:number;period:number;compare:number|null;group?:boolean}
+  Savings:{ids:string[];review:boolean}
+  Renewals:{start:string;range:number;list:boolean;chosen:string;annualOnly:boolean;dir?:number}
+}
+type Controls<K extends keyof ViewState> = {p:ViewState[K];P:(delta:Partial<ViewState[K]>)=>void}
+type DashboardProps = Section<'report'|'subs'> & {
+  mode:string;status:Data['status'];onStatus:Mark;onCancel:Cancel;onReimport:()=>void
+  open:Go;flags:Record<string,string>;annual:boolean;onAnnual:()=>void;order:number
+  tools:ReactNode;shownRows:Service[];reviewAll?:boolean;showAll:()=>void
+}
+type CalendarEntry={date:string;s:Service|Trial;trial?:boolean}
+type AnalysisProps = Section<'data'|'report'|'go'>
+type EditProps={s?:Service;save:(v:Edit)=>void;asof:string}
+type Route = ReturnType<typeof route> & {sample:boolean}
+
 type Status=string
 type View='home'|'research'
-const EMPTY={txns:[],status:{}}
+const EMPTY:Data={txns:[],status:{}}
 const orders=['monthly cost','renewal date','name']
 let unit='USD'
 const money=(n:number)=>n.toLocaleString(unit==='INR'?'en-IN':'en-US',{style:'currency',currency:unit})
 const fmtDate=(s:string)=>new Date(s+'T00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})
 const per:Record<string,string>={'four-weekly':'4 weeks',fortnightly:'2 weeks','half-yearly':'6 months',weekly:'wk',monthly:'mo',quarterly:'qtr',yearly:'yr'}
 const stagger=(i:number)=>({'--i':i}) as CSSProperties
-const sum=(arr:any[],key='monthly')=>arr.reduce((n,x)=>n+x[key],0)
+const sum=<K extends string>(arr:Record<K,number>[],key:K)=>arr.reduce((n,x)=>n+x[key],0)
 function download(content:string,name:string,type='application/json'){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
 }
@@ -34,7 +77,7 @@ function useFocus(){useEffect(()=>{
  return ()=>{document.removeEventListener('keydown',trap);last?.focus({preventScroll:true})}
 },[])}
 function sampleData(){return {...merge(EMPTY,parseCSV(SAMPLE_CSV),'USD'),sample:true}}
-function Mapping({file,base,apply}:any){
+function Mapping({file,base,apply}:{file:FileDraft;base:Data;apply:(d:Imported)=>void}){
  const [source,setSource]=useState(base.imports?.at(-1)?.source||'Primary')
  const [map,M]=useState(file.map),[day,D]=useState(+file.dayFirst),[pos,P]=useState(+file.positive),[cur,C]=useState(base.currency?currencies.indexOf(base.currency):currencies.includes(file.currency)?currencies.indexOf(file.currency):file.inr?1:0)
  const [confirmed,confirm]=useState(!file.ambiguous)
@@ -45,7 +88,7 @@ function Mapping({file,base,apply}:any){
  const result=useMemo(()=>{try{return merge(base,rows,currencies[cur],source.trim()||'Primary',file.filename)}catch(e){return e instanceof Error?e.message:String(e)}},[base,rows,cur,source])
  const pairs=useMemo(()=>typeof result==='string'?[]:(result.manual||[]).flatMap(m=>{const hits=inspect(result).services.filter(s=>s.name.toLowerCase().split(' ')[0]===m.name.toLowerCase().split(' ')[0]&&Math.abs(s.amount-m.amount)<0.01&&s.cadence===m.cadence);return hits.length===1?[{m,s:hits[0]}]:[]}),[result])
  const [links,L]=useState<string[]>([])
- function submit(){let d={...result,manual:[...result.manual||[]],meta:{...result.meta},status:{...result.status}}
+ function submit(){if(typeof result==='string')return;let d={...result,manual:[...result.manual||[]],meta:{...result.meta},status:{...result.status}}
  for(const {m,s} of pairs)if(links.includes(m.id)){d.manual=d.manual.filter(x=>x.id!==m.id);d.meta[s.id]={name:m.name,category:m.category,notes:m.notes,logo:m.logo};if(d.options?.[m.id])d.options={...d.options,[s.id]:d.options[m.id]};if(!d.status[s.id]&&d.status[m.id])d.status[s.id]=d.status[m.id]}
  apply(d)}
  return <div className="split equal"><div className="formBlock"><h2 className="heading">Match your columns</h2><label>Account name<Suggest sources={[...new Set((base.imports||[]).map(b=>b.source))]} aria-describedby="account-hint" initial={source} placeholder="Primary" maxLength={48} onValue={setSource}/></label><small id="account-hint" className="fine fieldHint">Reuse the same name for this account to avoid counting repeat imports.</small><div className="fields">{['Date','Merchant','Amount or debit','Credit'].map((x,i)=><Choose key={x} label={x} choices={i===3?[...file.h,'None']:file.h} value={map[i]} set={n=>M(map.map((v,j)=>i===j?n:v))}/>)}
@@ -59,17 +102,17 @@ function Mapping({file,base,apply}:any){
  {result.changes.map((s,i)=><small key={i}>{s}</small>)}{pairs.map(({m,s})=><button key={m.id} className="entry" aria-pressed={links.includes(m.id)} onClick={()=>L(links.includes(m.id)?links.filter(x=>x!==m.id):[...links,m.id])}><i>{links.includes(m.id)?'✓':''}</i><span>Link {m.name} to {s.name}<small>Combine the manual entry and matching charge so it counts once.</small></span></button>)}<button className="btn-primary" disabled={!confirmed||(!acceptSkipped&&file.rows.length>rows.length)} onClick={submit}>Review statement</button></>}</div>
  </div>
 }
-function Editor({s,save,asof,onDraft}:any){
+function Editor({s,save,asof,onDraft}:EditProps & {onDraft:(d:Partial<Draft>)=>void}){
  const [cycle,c]=useState(s?cycles.indexOf(s.cadence):0)
  return <form className="editor" onInput={e=>onDraft(Object.fromEntries(new FormData(e.currentTarget)))} onSubmit={e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.currentTarget)),name=String(f.name).trim()
  if(!name)return
  const cadence=cycles[cycle],amount=+f.cost
- save({name,category:f.category||'Uncategorised',notes:f.notes,...(!s||s.manual?{amount,cadence,nextDate:f.date,monthly:amount*factor(cadence)}:{})})}}>
+ save({name,category:String(f.category||'Uncategorised'),notes:String(f.notes||''),...(!s||s.manual?{amount,cadence,nextDate:String(f.date),monthly:amount*factor(cadence)}:{})})}}>
  <label>Service<Suggest required name="name" maxLength={64} pattern=".*[^ ].*" initial={s?.name}/></label>
  {(!s||s.manual)&&<><div className="fields"><label>Cost ({unit})<input type="number" name="cost" required min=".01" max="99999999" step=".01" defaultValue={s?.amount} className="input"/></label><Choose label="Frequency" choices={cycles} value={cycle} set={i=>{c(i);onDraft({cycle:i})}}/></div><DateField label="Next payment" name="date" min={asof} initial={s?.nextDate}/></>}
  <label>Category<input name="category" className="input" maxLength={32} defaultValue={s?.category}/></label><label>Notes<input name="notes" className="input" maxLength={240} defaultValue={s?.notes}/></label><button className="btn-primary">Save subscription</button></form>
 }
-function Backup({session,data,restore}:any){
+function Backup({session,data,restore}:{session:Session|null;data:Data;restore:(d:Data)=>void}){
  const [error,E]=useState(''),[file,F]=useState<File>(),[pass,P]=useState('')
  return <><p>Statements stay in this browser. There is no passphrase recovery. Keep your encrypted backup and passphrase separately.</p>
  {session&&<button className="btn-secondary" onClick={async()=>{try{const r=await session.pack(data);download(JSON.stringify({version:1,salt:[...r.salt],iv:[...r.iv],data:[...new Uint8Array(r.data)]}),'Found-it-backup.json')}catch{E('Unable to create backup.')}}}>Download encrypted backup</button>}
@@ -232,8 +275,8 @@ function Unlock({ exists, onOpen, onReset, explore }: { explore:()=>void; exists
   );
 }
 
-function Import({ onData, sample, temporary, comparing }: any) {
-  const [scan,Scan]=useState(null),[password,Pass]=useState(""),[needed,Need]=useState<File|null>(null),[progress,Progress]=useState("")
+function Import({ onData, sample, temporary, comparing }:{onData:ReadStatement;sample:()=>void;temporary:boolean;comparing?:boolean}) {
+  const [scan,Scan]=useState<ScanDraft|null>(null),[password,Pass]=useState(""),[needed,Need]=useState<File|null>(null),[progress,Progress]=useState("")
   const [err, setErr] = useState(''); const [drag, setDrag] = useState(false); const [busy, setBusy] = useState(false);
   const live=useRef(true)
   useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
@@ -243,9 +286,9 @@ function Import({ onData, sample, temporary, comparing }: any) {
    try{
     if(f.size>16000000)throw Error('Choose a file under 16 MB.')
     let text
-    if(/\.pdf$/i.test(f.name)){let result=await processFile(new Uint8Array(await f.arrayBuffer()),pw,Progress,live);Need(null);Pass("");if(result.scans?.length){Scan({...result,name:f.name});return}text=result.csv}
+    if(/\.pdf$/i.test(f.name)){let result=await processFile(new Uint8Array(await f.arrayBuffer()),pw,Progress,live);Need(null);Pass("");if(result.scans?.length){Scan({...result,scans:result.scans,name:f.name});return}text=result.csv}
     else if(/\.csv$/i.test(f.name))text=await f.text()
-    else throw Error('Choose a CSV or text PDF.')
+    else throw Error('Choose a CSV or PDF.')
     if(live.current)onData(text,f.name)
    }catch(e){if(e instanceof Error&&e.name==='PasswordException'){Need(f);Pass('');setErr(pw?'That password did not unlock the statement.':'')}else if(live.current)setErr(e instanceof Error?e.message:'Could not read this file. Try a CSV.')}
    finally{if(live.current)setBusy(false)}
@@ -282,7 +325,7 @@ const Mono = ({ name, i }: { name: string; i: number }) => (
   <span className={`monogram grid size-9 shrink-0 place-items-center rounded-full text-[14px] font-normal ${TINTS[i % TINTS.length]}`}>{name[0]}</span>
 );
 
-function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport, open, flags, annual, onAnnual, order, tools, shownRows, reviewAll, showAll }: any) {
+function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport, open, flags, annual, onAnnual, order, tools, shownRows, reviewAll, showAll }:DashboardProps) {
   const active = subs.filter((s) => !s.archived&&working(status[s.id]));
   const total = active.reduce((a, s) => a + s.monthly, 0);
   const saved = subs.filter((s) => status[s.id] === 'cancelled'&&!report.findings.some(f=>f.type==='After cancellation'&&f.s.id===s.id)).reduce((a, s) => a + s.monthly, 0);
@@ -350,7 +393,7 @@ function Dashboard({ report, mode, subs, status, onStatus, onCancel, onReimport,
 }
 
 const localDay=()=>{const d=new Date();return iso(new Date(+d-d.getTimezoneOffset()*60000))}
-function CancelFlow({sub,onClose,onDone,onPending,today}:any) {
+function CancelFlow({sub,onClose,onDone,onPending,today}:{sub:Service;onClose:()=>void;onDone:(date:string)=>void;onPending:()=>void;today:string}) {
   const [effective,setEffective]=useState(today)
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
@@ -471,7 +514,7 @@ import {useLayoutEffect} from 'react'
 import {List,CalendarDays,ChartNoAxesCombined,PiggyBank,Settings2,ChevronRight,ChevronLeft,ArrowLeft,ArrowRight,Search,SlidersHorizontal,ArrowDownUp,Plus,X,Check,Download,ChevronDown,LockKeyhole,Upload,Ellipsis,Menu,Clock3,Eye,ShieldCheck,CalendarPlus,ArrowUpRight} from 'lucide-react'
 const mainPages=['Subscriptions','Discover','Renewals','Spending','Savings']
 const names=['Netflix','Headspace','Peloton','Adobe','Spotify','Amazon Prime','iCloud']
-const titleFor=(s:any)=>names.find(n=>brandKey(n)===brandKey(s.name))||s.name
+const titleFor=(s:{name:string})=>names.find(n=>brandKey(n)===brandKey(s.name))||s.name
 const day=(s:string)=>new Date(s+'T12:00:00')
 const long=(s:string)=>day(s).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
 const month=(s:string)=>day(s).toLocaleDateString('en-US',{month:'long',year:'numeric'})
@@ -486,11 +529,11 @@ function AmountDigits({value,target}:{value:number,target:number}){
  const width=Array.from(money(target)).reduce((w,c)=>w+(/[.,]/.test(c)?.3:.64),.16)
  return <span className="amountDigits" style={{fontSize:'min(1em, '+(100/width).toFixed(3)+'cqi)'}}>{whole}<span className="text-mute">.{cents}</span></span>
 }
-function Total({n,label,compact=false}:any){
+function Total({n,label,compact=false}:{n:number;label?:string;compact?:boolean}){
  const val=useCountUp(n)
  return <div className={'figure-xl total '+(compact?'compact':'')} aria-label={money(n)+' '+(label||'')}><AmountDigits value={val} target={n}/>{label&&<small>{label}</small>}</div>
 }
-function Nav({go,page,mode,leave,tab}:any){
+function Nav({go,page,mode,leave,tab}:{go:Go;page:string;mode:string;leave:()=>void;tab:string}){
  const [sc,set]=useState(false),[show,S]=useState(false)
  useEffect(()=>{const fn=()=>set(scrollY>8);fn();window.addEventListener('scroll',fn);return()=>window.removeEventListener('scroll',fn)},[])
  const rail=useRef<HTMLElement>(null)
@@ -517,7 +560,7 @@ function Nav({go,page,mode,leave,tab}:any){
   document.addEventListener('focusin',outside)
   return ()=>{document.removeEventListener('keydown',close);document.removeEventListener('pointerdown',outside);document.removeEventListener('focusin',outside)}
  },[show])
- const navigate=t=>{S(false);go(t)}
+ const navigate=(t:string)=>{S(false);go(t)}
  return <><header className={'top '+(sc||show?'scrolled':'')}><div className="topinner">
  <button className="word" onClick={()=>navigate('Subscriptions')}><Orbit/>Found it</button>
  <nav ref={rail} aria-label="Main" className="desknav"><i className="indicator" aria-hidden/>{mainPages.map(t=><button data-label={t} key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}><span>{t}</span></button>)}</nav>
@@ -529,9 +572,9 @@ function Nav({go,page,mode,leave,tab}:any){
  {show&&<div className="mobileextra animate-fade"><Appearance mobile/><button className="publicLink" onClick={()=>navigate('Research')}>Research</button><button className="publicLink" onClick={()=>navigate('Changes')}>Statement changes</button></div>}</header>
  <nav className="bottomnav" aria-label="Mobile">{mainPages.map((t,i)=>{let Icon=[List,Compass,CalendarDays,ChartNoAxesCombined,PiggyBank][i];return <button key={t} aria-current={t===tab?'page':undefined} onClick={()=>navigate(t)}><Icon/>{t}</button>})}</nav></>
 }
-function MenuButton({icon,label,children}:any){
+function MenuButton({icon,label,children}:{icon:ReactNode;label:string;children:ReactNode}){
  const el=useRef<HTMLDetailsElement>(null)
- useEffect(()=>{const click=e=>{if(!e.target.closest(".pickPanel")&&el.current&&!el.current.contains(e.target))el.current.open=false};const esc=e=>{if(e.key==='Escape'&&el.current?.open){el.current.open=false;el.current.querySelector('summary')?.focus()}}
+ useEffect(()=>{const click=(e:PointerEvent)=>{if(e.target instanceof Element&&!e.target.closest(".pickPanel")&&el.current&&!el.current.contains(e.target))el.current.open=false};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'&&el.current?.open){el.current.open=false;el.current.querySelector('summary')?.focus()}}
  window.addEventListener('pointerdown',click);window.addEventListener('keydown',esc);return()=>{window.removeEventListener('pointerdown',click);window.removeEventListener('keydown',esc)}},[])
  return <details className="popup" ref={el} onBlur={e=>{if(e.relatedTarget&&!(e.relatedTarget as Element).closest?.(".pickPanel")&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onToggle={e=>{
  const box=e.currentTarget,menu=box.querySelector<HTMLElement>('.choices')!
@@ -544,7 +587,7 @@ function MenuButton({icon,label,children}:any){
  menu.style.transformOrigin=(r.left+r.width/2-menu.getBoundingClientRect().left)+'px '+(up?'bottom':'top')
  }}><summary aria-label={label} data-tip={label}>{icon}<span>{label}</span></summary><div className="choices animate-fade" onClick={e=>{if(!(e.target as Element).closest('.trigger,.pickPanel')&&(e.target as Element).closest('button')&&el.current){el.current.open=false;el.current.querySelector('summary')?.focus({preventScroll:true})}}}>{children}</div></details>
 }
-function Toolbar({subs,shown,go,sort,setSort,params,P}:any){
+function Toolbar({subs,shown,go,sort,setSort,params,P}:{subs:Service[];shown:Service[];go:Go;sort:number;setSort:(i:number)=>void;params:ViewState['Subscriptions'];P:Controls<'Subscriptions'>['P']}){
  const {q,filter,cycle,cat,search}=params
  const searchButton=useRef<HTMLButtonElement>(null)
  const closeSearch=()=>{P({q:'',search:false});searchButton.current?.focus()}
@@ -564,20 +607,21 @@ function Toolbar({subs,shown,go,sort,setSort,params,P}:any){
  {!!(filter||cycle||cat)&&<div className="between fine pad">{shown.length} matching services<button className="link" onClick={()=>P({filter:0,cycle:0,cat:0})}>Clear filters</button></div>}
  {!shown.length&&<p className="pad fine">No matching services. Try another search or add a missing subscription.</p>}</>
 }
-function ServiceRow({s,sub,end,go,children}:any){return <div className="serviceRow fullRow"><button className="identity opener" onClick={()=>go('Details',s)}><Brand s={s}/><span>{titleFor(s)}<small>{sub}</small></span></button><span className="num">{end}</span>{children||<button aria-label={'Open '+s.name} onClick={()=>go('Details',s)} className="iconBtn"><ChevronRight/></button>}</div>}
-function renewals(all:any[],asof:string,start:string,end:string){
- let out:any[]=[]
- for(const s of all){let anchor=s.manual?s.nextDate:s.anchor||(s.base||s.charges).at(-1).date
+function ServiceRow({s,sub,end,go,children}:{s:Service|Trial;sub:ReactNode;end:ReactNode;go:(page:string,item:Service|Trial)=>void;children?:ReactNode}){return <div className="serviceRow fullRow"><button className="identity opener" onClick={()=>go('Details',s)}><Brand s={s}/><span>{titleFor(s)}<small>{sub}</small></span></button><span className="num">{end}</span>{children||<button aria-label={'Open '+s.name} onClick={()=>go('Details',s)} className="iconBtn"><ChevronRight/></button>}</div>}
+function renewals(all:Service[],asof:string,start:string,end:string){
+ let out:{date:string;s:Service;amount:number;trial?:false}[]=[]
+ for(const s of all){let anchor=s.manual?s.nextDate:s.anchor||(s.base||s.charges).at(-1)?.date
+ if(!anchor)continue
  for(let i=s.manual?0:1;i<6000;i++){const date=next(anchor,s.cadence,i);if(date>=end)break;if(date>=start&&date>asof)out.push({date,s,amount:s.amount})}}
  return out.sort((a,b)=>a.date.localeCompare(b.date))
 }
-function exportICS(list:any[],lead=3){
+function exportICS(list:CalendarEntry[],lead=3){
  const stamp=new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z'
  const uid=(key:string)=>Array.from([1,17,101,503],seed=>{let hash=seed;for(const c of key)hash=Math.imul(hash^c.charCodeAt(0),16777619);return (hash>>>0).toString(16).padStart(8,'0')}).join('')
  const rows=list.flatMap(({date,s,trial})=>['BEGIN:VEVENT','UID:'+uid(JSON.stringify([trial?'trial':'renewal',s.id,date]))+'@foundit.local','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+date.replaceAll('-',''),'SUMMARY:'+s.name.replace(/[\\,;\r\n]/g,' ')+(trial?' trial deadline':' renewal'),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Subscription reminder','TRIGGER:-P'+lead+'D','END:VALARM','END:VEVENT'])
  download(['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Found it//Renewals//EN',...rows,'END:VCALENDAR',''].join('\r\n'),'Renewals.ics','text/calendar')
 }
-function Renewals({all,asof,go,p,P,data}:any){
+function Renewals({all,asof,go,p,P,data}:Section<'all'|'asof'|'go'|'data'> & Controls<'Renewals'>){
  const {range,list,chosen,annualOnly}=p
  const ref=monthStart(asof),start=p.start||(all.some(s=>s.nextDate>asof&&s.nextDate.slice(0,7)===asof.slice(0,7))?ref:next(ref,'monthly'))
  const from=range?addDays(asof,1):start,end=range?addDays(from,range):next(start,'monthly')
@@ -598,7 +642,7 @@ function Renewals({all,asof,go,p,P,data}:any){
  {filtered.map(({s,date,amount})=><ServiceRow key={date+s.id} s={s} sub={fmtDate(date)+' · '+s.cadence} end={money(amount)} go={go}><button className="iconBtn" aria-label={'Export '+s.name} data-tip="Export event" onClick={()=>exportICS([{s,date}],data.lead??3)}><CalendarPlus/></button></ServiceRow>)}
  {!filtered.length&&<p className="fine pad">No expected charges in this period.</p>}</aside></div></section>
 }
-function Plot({bars,pick,selected,detail=false}:any){
+function Plot({bars,pick,selected,detail=false}:{bars:{v:number;label:string;short:string}[];pick:(i:number)=>void;selected:number;detail?:boolean}){
  const [hover,H]=useState<number|null>(null),i=hover??selected,peak=Math.max(...bars.map(b=>b.v),1)*1.17
  if(!bars.length)return <p className="fine">No recorded payments yet.</p>
  let coords=bars.map((b,k)=>[bars.length===1?400:Math.round(k*800/(bars.length-1)),Math.round(164-160*b.v/peak)])
@@ -618,7 +662,7 @@ function Plot({bars,pick,selected,detail=false}:any){
  </div>
 }
 
-function Spending({subs,data,asof,go,p,P}:any){
+function Spending({subs,data,asof,go,p,P}:Section<'subs'|'data'|'asof'|'go'> & Controls<'Spending'>){
  const n=p.period||6
  const bars=Array.from({length:n+1},(_,i)=>{
  const d=next(monthStart(asof),'monthly',i-n),payments=subs.filter(s=>data.status[s.id]!=='excluded').flatMap(s=>s.charges.filter(t=>monthStart(t.date)===d).map(t=>({...t,s})))
@@ -642,18 +686,18 @@ function Spending({subs,data,asof,go,p,P}:any){
  {p.group?[...grouped].map(([c,v])=><div key={c} className="entry"><span>{c}</span>{money(v)}</div>):rows.map(s=><button key={s.id} className="breakdown" onClick={()=>go('Details',s)}><Brand s={s}/><div><div className="between">{titleFor(s)}<span>{money(s.v)}</span></div><div className="track"><i style={{width:s.v/chosen.v*100+'%'}}/></div></div></button>)}</div>
  <aside><div className="between ruled"><h2 className="heading">What changed</h2><button className="link" onClick={()=>go('Changes')}>View all</button></div><ChangeList data={data} go={go} subs={subs}/></aside></div></section>
 }
-function ChangeList({data,go,subs}:any){
- const flags=subs.filter(s=>s.priceIncrease).sort((a,b)=>b.changedOn.localeCompare(a.changedOn))
+function ChangeList({data,go,subs}:Section<'subs'|'data'|'go'>){
+ const flags=subs.filter((s):s is Service & {changedOn:string;previousAmount:number}=>!!s.priceIncrease&&!!s.changedOn&&s.previousAmount!=null).sort((a,b)=>b.changedOn.localeCompare(a.changedOn))
  return <>{data.changes?.map((x,i)=><div className="entry" key={i}>{x}</div>)}{flags.map(s=><ServiceRow key={s.id} go={go} s={s} sub={long(s.changedOn)+' · Price increase'} end={'+'+money(s.amount-s.previousAmount)} />)}
  {!flags.length&&!data.changes?.length&&<p className="fine pad">No changes detected. Import another statement to compare.</p>}</>
 }
-function Savings({all,go,p,P,cancel}:any){
- const selected=all.filter(s=>p.ids.includes(s.id)),n=sum(selected),base=sum(all),left=useCountUp(base-n)
+function Savings({all,go,p,P,cancel}:Section<'all'|'go'> & Controls<'Savings'> & {cancel:Cancel}){
+ const selected=all.filter(s=>p.ids.includes(s.id)),n=sum(selected,'monthly'),base=sum(all,'monthly'),left=useCountUp(base-n)
  const [compact,shrink]=useState(false)
  useEffect(()=>{const el=document.querySelector('.projection');if(!el)return
  const obs=new IntersectionObserver(([e])=>shrink(e.boundingClientRect.bottom<76),{rootMargin:'-76px 0px 0px 0px'})
  obs.observe(el);return()=>obs.disconnect()},[])
- const toggle=s=>P({ids:p.ids.includes(s.id)?p.ids.filter(x=>x!==s.id):[...p.ids,s.id]})
+ const toggle=(s:Service)=>P({ids:p.ids.includes(s.id)?p.ids.filter(x=>x!==s.id):[...p.ids,s.id]})
  return <section className="page"><h1 className="display-hero">What could you <span className="text-mute">save?</span></h1>
  <p className="lead">Choose services to see how much you’d spend without them. Nothing changes until you act.</p>
  <Links go={go} items={[['Verification','Check cancellations',CalendarCheck]]}/><div className="split savings"><div><div className="between ruled"><h2 className="heading">{p.review?'Review your selection':'Subscriptions'} <span className="text-mute">{p.review?selected.length:all.length}</span></h2><button className="link" disabled={!selected.length&&!p.review} onClick={()=>P(p.review?{review:false}:{ids:[]})}>{p.review?'Edit selection':'Reset'}</button></div>
@@ -666,14 +710,14 @@ function Savings({all,go,p,P,cancel}:any){
  <div className="meter"><div className="between">Projected spend <span>{money(left)}</span></div><div className="track"><i style={{width:(base?100*(base-n)/base:0)+'%'}}/></div></div>
  <button className="btn-primary w-full" disabled={!selected.length&&!p.review} onClick={()=>P({review:!p.review})}>{p.review?'Edit selection':'Review selection ('+selected.length+')'}<ArrowRight/></button></aside></div></section>
 }
-function Detail({s,go,mark,cancel,status}:any){
+function Detail({s,go,mark,cancel,status}:{s:Service;go:Go;mark:Mark;cancel:Cancel;status:string}){
  const [chosen,K]=useState(0),payments=(s.base||s.charges).slice(-12)
  const bars=payments.map(t=>({short:short(t.date),label:long(t.date),v:t.amount}))
  const active=working(status)&&!s.archived
  return <><div className={'between detailTitle'+(titleFor(s).length>18?' longTitle':'')}><div className="identity"><Brand s={s}/><h1 className="display-lg">{titleFor(s)}</h1></div><button className="btn-outline" onClick={()=>go('Edit',s)}>Edit subscription</button></div>
  <Links go={go} s={s} items={[['Timeline','Timeline',HistoryIcon],['Plan','Plan, sharing & payment',Users]]}/><div className="split detail"><section><Total n={s.amount} label={'/ '+per[s.cadence]}/><p>{money(s.monthly)} monthly · {money(s.monthly*12)} yearly</p>
- {bars.length>0&&<><Plot detail bars={bars} selected={bars.length-1-chosen} pick={k=>K(bars.length-1-k)}/><p className="fine">{bars.at(-1-chosen).label} · {money(bars.at(-1-chosen).v)}</p></>}
- {s.steps?.length>1&&<div className="pad"><PriceSteps s={s}/></div>}{false&&s.priceIncrease&&<p className="change"><ArrowUpRight/>From {money(s.previousAmount)} to {money(s.amount)} on {long(s.changedOn)}. That adds {money((s.amount-s.previousAmount)*12*factor(s.cadence))} per year.</p>}
+ {bars.length>0&&<><Plot detail bars={bars} selected={bars.length-1-chosen} pick={k=>K(bars.length-1-k)}/><p className="fine">{bars[bars.length-1-chosen].label} · {money(bars[bars.length-1-chosen].v)}</p></>}
+ {(s.steps?.length??0)>1&&<div className="pad"><PriceSteps s={s}/></div>}
  </section><aside className="panel"><h2 className="heading">Subscription details</h2>
  {s.archived&&<p className="fine">No recent payments. This plan is outside the current estimate.</p>}{active&&<button className="infoRow" onClick={()=>go('Renewals',s)}>Next renewal <span>{long(s.nextDate)} <ChevronRight/></span></button>}
  <div className="infoRow">Status <span>{stateLabel(status)}</span></div>
@@ -685,8 +729,8 @@ function Detail({s,go,mark,cancel,status}:any){
  <section className="historyList"><h2 className="heading">Payment history</h2><p className="fine">{s.manual?'Manually added. No linked payments.':s.charges.length+' charges matched this merchant at roughly '+s.cadence+' intervals.'}</p>
  {[...s.charges].reverse().map((t,i)=><div className="payment" key={i}><span>{long(t.date)}</span><span>{t.description}</span><span>{money(t.amount)}</span></div>)}</section></>
 }
-function EditPage({s,save,asof}:any){
- const [d,D]=useState<any>({name:s?.name||'',cost:s?.amount||0,cycle:s?cycles.indexOf(s.cadence):0,date:s?.nextDate})
+function EditPage({s,save,asof}:EditProps){
+ const [d,D]=useState<Draft>({name:s?.name||'',cost:s?.amount||0,cycle:s?cycles.indexOf(s.cadence):0,date:s?.nextDate})
  const cy=cycles[d.cycle],preview={name:d.name||'Service name',id:s?.id}
  return <div className="split equal"><div><h1 className="display-hero">{s?'Edit your':'Add a'}<br/><span className="text-mute">subscription.</span></h1><p className="lead">{s&&!s.manual?'Changes apply to the service. Your original payment records stay intact.':'Include a recurring payment missing from your statement.'}</p>
  <div className="draft"><div className="identity"><Brand s={preview}/><span>{preview.name}<small>{d.date?'Next payment '+long(d.date):cy}</small></span></div><Total compact n={Number(d.cost||0)*factor(cy)} label="/ month"/></div></div>
@@ -703,30 +747,30 @@ const heading:Record<string,string>={Settings:'Settings',Changes:'Statement chan
 export default function App(){
  const [mode,M]=useState(demoStart?'sample':location.hash==='#session'?'temporary':'locked')
  const [restoring,restoreDone]=useState(!!sampleRoute?.[2])
- const [data,Z]=useState<any>(()=>demoStart?sampleData():EMPTY),[session,S]=useState<Session|null>(null),[vault,V]=useState<boolean|null>(null)
- const [routeNow,R]=useState(()=>({...route(demoStart?(samplePage):location.hash==='#session'?'Import':'Vault'),sample:demoStart})),[state,setState]=useState<any>(fresh)
- const [file,F]=useState<any>(),[pending,D]=useState<any>(),[msg,T]=useState(''),[undo,U]=useState<any>(),[error,E]=useState(''),[cancelId,C]=useState(''),[saving,W]=useState(false)
+ const [data,Z]=useState<Data>(()=>demoStart?sampleData():EMPTY),[session,S]=useState<Session|null>(null),[vault,V]=useState<boolean|null>(null)
+ const [routeNow,R]=useState(()=>({...route(demoStart?(samplePage):location.hash==='#session'?'Import':'Vault'),sample:demoStart})),[state,setState]=useState<ViewState>(fresh)
+ const [file,F]=useState<FileDraft>(),[pending,D]=useState<Imported>(),[msg,T]=useState(''),[undo,U]=useState<Data|null>(),[error,E]=useState(''),[cancelId,C]=useState(''),[saving,W]=useState(false)
  const busy=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),routes=useRef(new Map()),scrolls=useRef(new Map()),here=useRef(routeNow),depth=useRef(0)
  const sampleId=useRef(sampleRoute?.[2]?sampleRoute[2]+'/'+sampleRoute[3]:'')
  const {page,id,parent}=routeNow,locked=mode==='locked',ready=!locked&&!!(data.txns.length||data.manual?.length)
  const tab=mainPages.includes(page)?page:['Investigation','Drift','Refunds'].includes(page)?'Discover':parent
  const p=state.Subscriptions
- const P=(name,delta)=>setState(st=>({...st,[name]:{...st[name],...delta}}))
+ const P=<K extends keyof ViewState,>(name:K,delta:Partial<ViewState[K]>)=>setState(st=>({...st,[name]:{...st[name],...delta}}))
  const report=useMemo(()=>{const r=inspect(data);for(const t of r.services)if(data.meta?.[t.id]?.logo)t.logo=data.meta[t.id].logo;return r},[data])
  const subs=useMemo(()=>items(data,report).sort((a,b)=>p.order===1?a.nextDate.localeCompare(b.nextDate):p.order===2?a.name.localeCompare(b.name):p.order===3?a.monthly-b.monthly:b.monthly-a.monthly),[data,p.order])
  unit=data.currency||'USD'
  const s=subs.find(x=>x.id===id),cancel=subs.find(x=>x.id===cancelId),all=subs.filter(x=>!x.archived&&working(data.status[x.id])),asof=data.asof||data.txns.at(-1)?.date||iso(new Date())
- const notify=(t='',prev?:any)=>{clearTimeout(timer.current);T(t);U(prev);timer.current=setTimeout(()=>{T('');U(null)},6500)}
- function setRoute(r:any,replace=false){
+ const notify=(t='',prev?:Data|null)=>{clearTimeout(timer.current);T(t);U(prev);timer.current=setTimeout(()=>{T('');U(null)},6500)}
+ function setRoute(r:Route,replace=false){
  scrolls.current.set(here.current.seq,scrollY);here.current=r
  if(!replace)depth.current++
  routes.current.set(r.seq,{r,level:depth.current})
  try{history[replace?'replaceState':'pushState']({seq:r.seq},'',hashPath(r,sampleId.current))}catch{}
  R(r);E('');C('')
  }
- function go(dest:string,x?:any){
+ function go(dest:string,x?:{id:string;nextDate?:string}){
  if(busy.current)return
- if(dest==='Renewals'&&x)P('Renewals',{start:monthStart(x.nextDate),chosen:x.nextDate,list:false,range:0,annualOnly:false})
+ if(dest==='Renewals'&&x?.nextDate)P('Renewals',{start:monthStart(x.nextDate),chosen:x.nextDate,list:false,range:0,annualOnly:false})
  if(page===dest&&!x){window.scrollTo({top:0,behavior:reduced()?'instant':'smooth'});return}
  setRoute({...route(dest,x?.id,tab),sample:mode==='sample'})
  }
@@ -739,11 +783,11 @@ export default function App(){
  return()=>window.removeEventListener('popstate',change)},[])
  useLayoutEffect(()=>{document.title='Found it · '+page;window.scrollTo(0,scrolls.current.get(routeNow.seq)||0);if(page!=='Vault')document.querySelector('main')?.focus({preventScroll:true})},[routeNow.seq])
  function reset(page:string,sample=mode==='sample'){routes.current.clear();scrolls.current.clear();depth.current=0;setRoute({...route(page),sample},true)}
- function enter(d:any,m:string,key:Session|null=null){
+ function enter(d:Data,m:string,key:Session|null=null){
  // Earlier vaults stored USD transactions without an explicit currency or statement date.
  if(m==='vault'&&d.txns.length&&(!d.currency||!d.asof)){
  const txns=[...d.txns].sort((a,b)=>a.date.localeCompare(b.date))
- d={...d,txns,currency:d.currency||'USD',asof:d.asof||txns.at(-1).date}
+ d={...d,txns,currency:d.currency||'USD',asof:d.asof||txns[txns.length-1].date}
  }
  sampleId.current=m==='sample'&&d.scenario!=null?(d.scenario+1)+'/'+d.stage:''
  S(key);M(m);Z(d);F(undefined);D(undefined);setState(fresh());notify();reset(m==='locked'?'Vault':d.txns.length||d.manual?.length?'Subscriptions':'Import',m==='sample')
@@ -755,7 +799,7 @@ export default function App(){
  const touch=()=>{if(!check())last=Date.now()};const iv=setInterval(check,3000)
  const events=['keydown','pointerdown','wheel','focus'];events.forEach(k=>window.addEventListener(k,touch))
  return()=>{clearInterval(iv);events.forEach(k=>window.removeEventListener(k,touch))}},[session,data.idle])
- async function update(d:any,message='Updated',where='',undoable=true){
+ async function update(d:Data,message='Updated',where='',undoable=true){
  if(busy.current)return;busy.current=true;W(true);E('')
  try{if(session)await session.save(d);if(d.sample&&d.scenario!=null)sampleId.current=(d.scenario+1)+'/'+d.stage;Z(d);C('');notify(message,undoable?data:null)
  if(where==='back')back();else if(where){setState(fresh());F(undefined);D(undefined);reset(where)}
@@ -767,11 +811,17 @@ export default function App(){
  const mark=(key:string,st:string,date=data.sample?asof:localDay())=>{const flags={...data.flags},cancelledAt={...data.cancelledAt};delete flags[key];if(st==='cancelled')cancelledAt[key]=date;else delete cancelledAt[key];update({...data,actions:{...data.actions,[key]:[...data.actions?.[key]||[],{st,date}]},flags,status:{...data.status,[key]:st},cancelledAt},st==='keep'?'Kept in your total':st==='cancelled'?'Marked as cancelled':'Subscription updated')}
  const cats=['All',...[...new Set(subs.map(s=>s.category||'Uncategorised'))].sort()]
  const shown=subs.filter(s=>(!p.filter||(p.filter===1?!s.archived&&working(data.status[s.id]):data.status[s.id]===['','','keep','later','pending','cancelled','excluded'][p.filter]))&&(!p.cycle||s.cadence===cycles[p.cycle-1])&&(!p.cat||(s.category||'Uncategorised')===cats[p.cat])&&matches(s,p.q,asof,data.status[s.id]))
- function edit(v){
- const d={...data,currency:unit};if(!s)d.manual=[...data.manual||[],{...v,id:crypto.randomUUID(),manual:true,charges:[]}];else if(s.manual)d.manual=data.manual.map(x=>x.id===s.id?{...x,...v}:x);else d.meta={...data.meta,[id]:{...data.meta?.[id],...v}}
+ function edit(v:Edit){
+ const d={...data,currency:unit}
+ if(!s){
+   const {amount,monthly,nextDate,cadence}=v
+   if(amount==null||monthly==null||!nextDate||!cadence)return E('Complete the price and schedule first.')
+   d.manual=[...data.manual||[],{...v,amount,monthly,nextDate,cadence,id:crypto.randomUUID(),manual:true,charges:[]}]
+ }else if(s.manual)d.manual=(data.manual||[]).map(x=>x.id===s.id?{...x,...v}:x)
+ else d.meta={...data.meta,[id]:{...data.meta?.[id],...v}}
  update(d,'Subscription saved',ready?'back':'Subscriptions')
  }
- async function savePassword(e){
+ async function savePassword(e:React.FormEvent<HTMLFormElement>){
  e.preventDefault();const f=new FormData(e.currentTarget),pass=String(f.get('pass'));if(pass!==f.get('repeat'))return E('Passphrases must match.')
  if(busy.current)return;busy.current=true
  try{
@@ -782,10 +832,10 @@ export default function App(){
  }
  async function erase(){if(!await ask('Permanently erase this vault? You cannot undo this.'))return
  try{await session!.erase();V(false);enter(EMPTY,'locked')}catch{E('Could not erase the vault.')}}
- function compare(d){D(d);go('Compare')}
+ function compare(d:Imported){D(d);go('Compare')}
  function nextSample(){
  try{
- const tx=items(data).filter(t=>t.cadence==='monthly'&&!t.manual).flatMap(s=>[1,2].map(n=>({date:next(s.last.date,s.cadence,n),description:s.last.description,amount:s.name==='Spotify'?13.99:s.amount})))
+ const tx=inspect(data).services.filter(t=>t.cadence==='monthly'&&!t.manual).flatMap(s=>[1,2].map(n=>({date:next(s.last.date,s.cadence,n),description:s.last.description,amount:s.name==='Spotify'?13.99:s.amount})))
  tx.push({date:'2025-08-19',description:'CITY MARKET',amount:58.29},{date:'2025-09-30',description:'UBER TRIP',amount:16.83})
  compare(merge(data,tx,'USD'))
  }catch(e){E(e instanceof Error?e.message:String(e))}
@@ -793,7 +843,7 @@ export default function App(){
  const previous=mode==='sample'&&!pending?.sample?EMPTY:data
  const dashboard=<Dashboard report={report} mode={mode} subs={subs} shownRows={shown} status={data.status} flags={data.flags||{}} open={go} onStatus={mark} onCancel={C} annual={p.annual} onAnnual={()=>P('Subscriptions',{annual:!p.annual})} order={p.order} onReimport={()=>go('Import')} reviewAll={p.all} showAll={()=>P('Subscriptions',{all:!p.all})} tools={<Toolbar subs={subs} shown={shown} go={go} sort={p.order} setSort={order=>P('Subscriptions',{order})} params={p} P={d=>P('Subscriptions',d)}/>}/>
  useEffect(()=>{if(restoring)scenario(Number(sampleRoute![2])-1,sampleRoute![3],true)},[])
- async function scenario(i,part='csv',reload=false){
+ async function scenario(i:number,part='csv',reload=false){
  if(busy.current)return
  if(mode==='temporary'&&ready&&!await ask('Leave this temporary workspace? Unsaved changes will be cleared.'))return
  busy.current=true
@@ -819,11 +869,11 @@ export default function App(){
  switch(page){
  case 'Explore':return <section className="page"><h1 className="display-hero">Explore Found it.</h1><div className="extra pad"><button className="btn-primary" onClick={demo}>Try a sample statement</button><button className="btn-outline" onClick={()=>enter(EMPTY,'temporary')}>Continue without saving</button><button className="btn-ghost" onClick={back}>Back</button></div></section>
  case 'Import':return <><Import temporary={!session} onData={(text,filename)=>{F({...read(text),filename});go('Mapping')}} sample={mode==='sample'?(data.asof?.startsWith('2025-07')?nextSample:demo):demo} comparing={mode==='sample'&&data.asof?.startsWith('2025-07')}/><div className="extra narrow"><button className="link" onClick={()=>go('Scenarios')}>Explore scenarios</button><button className="link" onClick={()=>go('History')}>Import history</button><button className="link" onClick={()=>download(SAMPLE_CSV,'Found-it-sample.csv','text/csv')}>Download example CSV</button><button className="link" onClick={()=>go('Settings')}>Backup and restore</button><button className="link" onClick={()=>go('Add')}>Add manually</button>{ready&&<button onClick={back} className="link">Back</button>}</div></>
- case 'Subscriptions':return <>{mode==='sample'&&data.stage==='A'&&<div className="stage"><span>Mark Headspace cancelled, then load the next statement.</span><button className="btn-secondary" onClick={()=>scenario(data.scenario,'B')}>Load part B</button></div>}{dashboard}</>
- case 'Discover':return <Discover data={data} report={report} go={go} p={state.Discover} P={d=>P(page,d)} mode={mode}/>
- case 'Renewals':return <Renewals data={data} all={all} asof={asof} go={go} p={state.Renewals} P={d=>P(page,d)}/>
- case 'Spending':return <Spending subs={subs} data={data} asof={asof} go={go} p={state.Spending} P={d=>P(page,d)}/>
- case 'Savings':return <Savings all={all} go={go} p={state.Savings} P={d=>P(page,d)} cancel={C}/>
+ case 'Subscriptions':return <>{mode==='sample'&&data.stage==='A'&&<div className="stage"><span>Mark Headspace cancelled, then load the next statement.</span><button className="btn-secondary" onClick={()=>data.scenario!=null&&scenario(data.scenario,'B')}>Load part B</button></div>}{dashboard}</>
+ case 'Discover':return <Discover data={data} report={report} go={go} p={state.Discover} P={d=>P('Discover',d)} mode={mode}/>
+ case 'Renewals':return <Renewals data={data} all={all} asof={asof} go={go} p={state.Renewals} P={d=>P('Renewals',d)}/>
+ case 'Spending':return <Spending subs={subs} data={data} asof={asof} go={go} p={state.Spending} P={d=>P('Spending',d)}/>
+ case 'Savings':return <Savings all={all} go={go} p={state.Savings} P={d=>P('Savings',d)} cancel={C}/>
  }
  return <section className="subpage"><button className="back" onClick={back}><ArrowLeft/> Back</button>
  {page==='Investigation'&&<Investigation f={report.findings.find(x=>x.id===id)} data={data} go={go} back={back} update={update}/>}
@@ -857,8 +907,8 @@ export default function App(){
  {(msg||error||saving)&&<div className="feedback" role="status">{saving?'Saving…':error||msg}{error?<button onClick={()=>E('')}>Dismiss</button>:undo&&!saving&&<button onClick={()=>update(undo,'Change undone','',false)}>Undo</button>}</div>}
  </div>
 }
-function Comparison({base,pending,apply}:any){
- const n=d=>sum(items(d).filter(s=>!s.archived&&working(d.status[s.id]))),before=n(base),after=n(pending),delta=after-before,prev=unit
+function Comparison({base,pending,apply}:{base:Data;pending:Imported;apply:()=>void}){
+ const n=(d:Data)=>sum(items(d).filter(s=>!s.archived&&working(d.status[s.id])),'monthly'),before=n(base),after=n(pending),delta=after-before,prev=unit
  const cash=(x:number)=>x.toLocaleString(pending.currency==='INR'?'en-IN':'en-US',{style:'currency',currency:pending.currency})
  return <div className="split equal"><section><p>{base.txns.length?'Change in monthly commitments':'Monthly commitments'}</p><div className="display-hero pad">{base.txns.length&&delta>0?'+':''}{cash(base.txns.length?delta:after)}</div>
  <p className="fine">{countTitle(pending.txns.length-base.txns.length,'new transaction')} · Through {long(pending.asof)}</p>
@@ -873,27 +923,27 @@ import {removeImport} from './lib/flow'
 import {unpack,extract} from './lib/pdf'
 import fixtures from './examples.json'
 const levels=['Confirmed','Worth checking','Needs input']
-const effect=f=>f.type==='Price history'?((f.delta>0?'+':f.delta<0?'−':'')+money(f.value)):f.value?money(f.value):''
-const context=f=>({'Possible duplicate':'second charges','Price history':'per month','Usage':'paid to date','Refund':f.expected>f.received?'difference':'credited','After cancellation':'since cancellation','Credit':'credit'}[f.type]||'')
+const effect=(f:Finding)=>f.type==='Price history'?((f.delta>0?'+':f.delta<0?'−':'')+money(f.value)):f.value?money(f.value):''
+const context=(f:Finding)=>f.type==='Refund'?(f.expected>f.received?'difference':'credited'):({'Possible duplicate':'second charges','Price history':'per month','Usage':'paid to date','Refund':'credited','After cancellation':'since cancellation','Credit':'credit'} as Record<string,string>)[f.type]||''
 const countTitle=(n:number,word:string)=>n+' '+word+(n===1?'':'s')
-function SymbolFor({f}){
- const Icon=({'Unknown':CircleHelp,Refund:RotateCcw,Overlap:Layers,Schedule:CalendarClock,Coverage:FileText,Credit:Wallet}[f.type])||Compass
- return f.s&&!f.s.ambiguous?<Brand s={f.s}/>:Object.hasOwn(brands,brandKey(f.name))?<Brand s={{name:f.name}}/>:<span className="discIcon"><Icon/></span>
+function SymbolFor({f}:{f:Finding}){
+ const Icon=({'Unknown':CircleHelp,Refund:RotateCcw,Overlap:Layers,Schedule:CalendarClock,Coverage:FileText,Credit:Wallet} as Record<string,LucideIcon>)[f.type]||Compass
+ return "s" in f&&!f.s.ambiguous?<Brand s={f.s}/>:Object.hasOwn(brands,brandKey(f.name))?<Brand s={{name:f.name}}/>:<span className="discIcon"><Icon/></span>
 }
-function Verdict({f}){return <span className={'level l'+f.level}>{f.decision||levels[f.level]}</span>}
-function FindingRow({f,go}){
+function Verdict({f}:{f:Finding}){return <span className={'level l'+f.level}>{f.decision||levels[f.level]}</span>}
+function FindingRow({f,go}:{f:Finding;go:Go}){
  return <button className="finding" onClick={()=>go('Investigation',f)}>
  <SymbolFor f={f}/><span className="reason"><small>{f.name} · {f.type}</small><strong>{f.title}</strong><span>{f.sub}</span></span>
  <span className="impact">{effect(f)}<small>{context(f)}</small></span><Verdict f={f}/><ChevronRight/></button>
 }
-function Discover({go,data,report,p,P,mode}){
+function Discover({go,data,report,p,P,mode}:AnalysisProps & Controls<'Discover'> & {mode:string}){
  const open=report.findings.filter(f=>!f.decision),reviewed=report.findings.filter(f=>f.decision)
  const views=[open,...levels.map((l,i)=>open.filter(f=>f.level===i)),reviewed]
- const list=views[p.filter],price=report.findings.filter(f=>f.type==='Price history'&&!f.s.archived&&working(data.status[f.s.id]))
+ const list=views[p.filter],price=report.findings.filter((f):f is PriceChange=>f.type==='Price history'&&!f.s.archived&&working(data.status[f.s.id]))
  const change=price.reduce((n,f)=>n+f.delta,0)
  const since=data.txns[0]?.date
  return <section className="page discovery"><div className="dHero">
- <div><p>Discover · {since?short(since)+' '+since.slice(0,4)+' to '+short(data.asof)+' '+data.asof.slice(0,4):'Manual entries'}</p>
+ <div><p>Discover · {since&&data.asof?short(since)+' '+since.slice(0,4)+' to '+short(data.asof)+' '+data.asof.slice(0,4):'Manual entries'}</p>
  <h1 className="figure-xl">{open.length||'All clear'}<span>{open.length?' to review':''}</span></h1>
  <p className="dIntro">{open.length?countTitle(views[1].length,'confirmed finding')+' · '+views[2].length+' worth checking · '+views[3].length+' need input':'No open findings. Import another statement to check for changes.'}</p></div>
  <button className="driftLink" onClick={()=>go('Drift')}><span><ChartNoAxesColumn/>Price changes <ArrowRight/></span><strong>{change<0?'−':change>0?'+':''}{money(Math.abs(change))}<small> / month</small></strong><small>First recorded rates to latest</small></button></div>
@@ -903,30 +953,32 @@ function Discover({go,data,report,p,P,mode}){
  {!list.length&&<p className="pad">Nothing in this view yet.</p>}
  <div className="dFoot"><button className="btn-outline" onClick={()=>go('Refunds')}><RotateCcw/> Track a refund</button><button className="link" onClick={()=>go('Import')}>Import statement</button>{mode==='sample'&&<button className="link" onClick={()=>go('Scenarios')}>Explore scenarios</button>}</div></section>
 }
-function Proof({rows}){
+function Proof({rows}:{rows:Posting[]}){
  const [limit,L]=useState(8)
  return <section className="proof"><div className="between ruled"><h2 className="heading">Statement evidence</h2><small>{countTitle(rows.length,'row')}</small></div>
  {[...rows].reverse().slice(0,limit).map((r,i)=><div key={i} className="entry"><span><small>{long(r.date)} · {pay(r)}</small>{r.description}<small>{r.ref||'No reference'}{r.fx?' · '+r.original+' '+r.fx:''}</small></span><div className={r.amount<0?'credit':''}>{r.amount<0?'+':''}{money(Math.abs(r.amount))}</div></div>)}
  {rows.length>limit&&<button className="link pad" onClick={()=>L(limit+30)}>Show more payments</button>}</section>
 }
-function PriceSteps({s}){
- if(s.base.some(t=>t.fx))return <section><h2 className="heading ruled">Original and settled charges</h2>{s.base.map((t,i)=><div className="entry" key={i}><span>{long(t.date)}<small>{t.fx} {t.original?.toFixed(2)}</small></span>{money(t.amount)}</div>)}{s.last.fx&&s.base.every(t=>t.fx===s.last.fx&&t.original)&&<p>Original change · {s.last.fx} {(s.last.original-s.base[0].original).toFixed(2)}</p>}<p>Settlement change {money(s.last.amount-s.base[0].amount)}. This can include exchange movements.</p></section>
- const first=s.steps[0].v,now=s.steps.at(-1).v,delta=now-first,extra=s.base.reduce((n,t)=>n+t.amount-first,0)
+function PriceSteps({s}:{s:Service}){
+ const {base,steps,last}=s
+ if(!base?.length||!steps?.length||!last)return null
+ if(base.some(t=>t.fx))return <section><h2 className="heading ruled">Original and settled charges</h2>{base.map((t,i)=><div className="entry" key={i}><span>{long(t.date)}<small>{t.fx} {t.original?.toFixed(2)}</small></span>{money(t.amount)}</div>)}{last.fx&&last.original!=null&&base[0].original!=null&&base.every(t=>t.fx===last.fx&&t.original)&&<p>Original change · {last.fx} {(last.original-base[0].original).toFixed(2)}</p>}<p>Settlement change {money(last.amount-base[0].amount)}. This can include exchange movements.</p></section>
+ const first=steps[0].v,now=steps[steps.length-1].v,delta=now-first,extra=base.reduce((n,t)=>n+t.amount-first,0)
  return <section><h2 className="heading ruled">All recorded rates</h2>
- {s.steps.map((z,i)=><div className="entry" key={z.date}><span>{long(z.date)}<small>{countTitle(z.count,'payment')}</small></span>{i>0&&<small>{z.v>s.steps[i-1].v?'+':'−'}{money(Math.abs(z.v-s.steps[i-1].v))}</small>}<strong>{money(z.v)}</strong></div>)}
+ {steps.map((z,i)=><div className="entry" key={z.date}><span>{long(z.date)}<small>{countTitle(z.count,'payment')}</small></span>{i>0&&<small>{z.v>steps[i-1].v?'+':'−'}{money(Math.abs(z.v-steps[i-1].v))}</small>}<strong>{money(z.v)}</strong></div>)}
  <p className="change">{Math.abs(delta/first*100).toFixed(1)}% {delta<0?'lower':'higher'} than the first rate. You paid {money(Math.abs(extra))} {extra<0?'less':'more'} across the recorded period. At the latest rate, the annual difference is {money(Math.abs(delta)*factor(s.cadence)*12)}.</p></section>
 }
-function Investigation({f,data,go,update,back}){
+function Investigation({f,data,go,update,back}:Section<'data'|'go'|'update'> & {f?:Finding;back:()=>void}){
  if(!f)return <p>These payments are no longer in the statement.</p>
- const s=f.s
- const decide=answer=>update({...data,...(f.duos?{splits:{...data.splits,[s.id]:answer==='Separate plans'}}:{}),decisions:{...data.decisions,[f.key]:answer}},answer?'Updated review':'Reopened','back')
- const identify=e=>{e.preventDefault();const label=e.target.elements.merchant.value.trim()
- if(label)update({...data,aliases:{...data.aliases,[s.id]:label}},'Merchant identified','back')}
- const options=f.decision?['Reopen']:({'Possible duplicate':['Confirmed duplicate','Separate plans','Dismiss'],Usage:['Used this week','Used this month','Longer ago','Unsure'],Unknown:['Dismiss'],'After cancellation':['Authorised restart','Final charge','Reviewed'],Overlap:['Keep both','Reviewed'],Refund:['Reviewed']}[f.type]||['Reviewed','Dismiss'])
+ const s="s" in f?f.s:undefined
+ const decide=(answer:string)=>update({...data,...(f.type==='Possible duplicate'?{splits:{...data.splits,[f.s.id]:answer==='Separate plans'}}:{}),decisions:{...data.decisions,[f.key]:answer}},answer?'Updated review':'Reopened','back')
+ const identify=(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();const label=String(new FormData(e.currentTarget).get('merchant')||'').trim()
+ if(label&&s)update({...data,aliases:{...data.aliases,[s.id]:label}},'Merchant identified','back')}
+ const options=f.decision?['Reopen']:({'Possible duplicate':['Confirmed duplicate','Separate plans','Dismiss'],Usage:['Used this week','Used this month','Longer ago','Unsure'],Unknown:['Dismiss'],'After cancellation':['Authorised restart','Final charge','Reviewed'],Overlap:['Keep both','Reviewed'],Refund:['Reviewed']} as Record<string,string[]>)[f.type]||['Reviewed','Dismiss']
  return <><div className="investTop"><SymbolFor f={f}/>{f.name} · {f.type}<Verdict f={f}/></div>
  <div className="split investigate"><section><h1 className="display-hero">{f.title}</h1><p className="lead">{f.sub}</p>
- {f.duos&&<div className="pairs"><h2 className="heading ruled">Matched payments</h2>{f.duos.slice().reverse().map(([a,b],i)=><div className="pair" key={i}>{[a,b].map((r,j)=><div key={j}><small>{long(r.date)}</small><strong>{money(r.amount)}</strong><small>{pay(r)}</small></div>)}</div>)}<p className="fine pad">One payment per pair is shown as a possible extra. Both appear in recorded spending.</p></div>}
- {f.type==='Price history'&&<PriceSteps s={s}/>}
+ {f.type==='Possible duplicate'&&<div className="pairs"><h2 className="heading ruled">Matched payments</h2>{f.duos.slice().reverse().map(([a,b],i)=><div className="pair" key={i}>{[a,b].map((r,j)=><div key={j}><small>{long(r.date)}</small><strong>{money(r.amount)}</strong><small>{pay(r)}</small></div>)}</div>)}<p className="fine pad">One payment per pair is shown as a possible extra. Both appear in recorded spending.</p></div>}
+ {f.type==='Price history'&&<PriceSteps s={f.s}/>}
  {f.gaps&&<div className="change">{f.gaps.map(m=>month(m+'-01')).join(', ')}</div>}
  {f.type==='Refund'&&<><div className="infoRow">{f.due?'Expected amount':'Original payment'}<span>{money(f.expected)}</span></div><div className="infoRow">Credits found<span>{money(f.received)}</span></div></>}
  {f.type==='Unknown'&&<form className="formBlock pad" onSubmit={identify}><label>Recognise this merchant?<input className="input" name="merchant" maxLength={60} required placeholder="Enter a service name"/></label><p className="fine">This name will apply to recurring payments with the same description pattern in this workspace.</p><button className="btn-primary">Identify merchant</button></form>}
@@ -935,7 +987,7 @@ function Investigation({f,data,go,update,back}){
  <h2 className="heading">{f.decision?'Review complete':'Your decision'}</h2>
  <p className="fine">{f.type==='Usage'?'When did you last use this service? Found it can only see your payments.':f.type==='Possible duplicate'?'Separate plans counts recurring billing paths independently. Reopen to combine them. Neither action cancels a plan.':'Your review stays on this device. It does not change the underlying transactions.'}</p>
  {f.type==='Refund'&&<button className="btn-outline" onClick={()=>go('Refunds',{id:stamp(f.rows[0])})}>Set refund terms</button>}
- {f.duos&&!f.decision&&<p>Monthly estimate if separate · {money(items({...data,splits:{...data.splits,[s.id]:true}}).filter(x=>!x.archived&&working(data.status[x.id])).reduce((n,x)=>n+x.monthly,0))}</p>}
+ {f.type==='Possible duplicate'&&!f.decision&&<p>Monthly estimate if separate · {money(items({...data,splits:{...data.splits,[f.s.id]:true}}).filter(x=>!x.archived&&working(data.status[x.id])).reduce((n,x)=>n+x.monthly,0))}</p>}
  {options.map((o,i)=><button key={o} className={i?'btn-outline':'btn-primary'} onClick={()=>decide(f.decision?'':o)}>{o}</button>)}
  {s&&!s.ambiguous&&<button className="link" onClick={()=>go('Details',s)}>View subscription <ChevronRight/></button>}
  {f.type==='Coverage'&&<button className="link" onClick={()=>go('History')}>Check import history</button>}
@@ -943,8 +995,8 @@ function Investigation({f,data,go,update,back}){
  </aside></div></>
 }
 
-function Drift({report,go,data}){
- const rates=report.findings.filter(f=>f.type==='Price history'&&!f.s.archived&&working(data.status[f.s.id]))
+function Drift({report,go,data}:AnalysisProps){
+ const rates=report.findings.filter((f):f is PriceChange=>f.type==='Price history'&&!f.s.archived&&working(data.status[f.s.id]))
  const delta=rates.reduce((v,f)=>v+f.delta,0),extra=rates.reduce((v,f)=>v+f.s.base.reduce((sum,t)=>sum+t.amount-f.s.base[0].amount,0),0)
  return <><h1 className="display-hero">How prices <span className="text-mute">changed.</span></h1>
  <div className="split drift"><div><Total n={Math.abs(delta)} label={delta<0?'less each month':'more each month'}/>
@@ -952,14 +1004,14 @@ function Drift({report,go,data}){
  <div><div className="infoRow">Annual difference<span>{money(delta*12)}</span></div><div className="infoRow">Paid above initial rates, net<span>{money(extra)}</span></div><p className="fine pad">An estimate against original prices, including discounts. No action has been taken.</p></div></div>
  {rates.map(f=><FindingRow key={f.id} f={f} go={go}/>)}{!rates.length&&<p className="pad">No confirmed rate changes in your active plans.</p>}</>
 }
-function Records({data,report,go,update}){
- const remove=async id=>{if(await ask('Remove this statement and recalculate your subscriptions?')){const next=removeImport(data,id);update(next,'Import removed',next.txns.length||next.manual?.length?'':'Import')}}
+function Records({data,report,go,update}:AnalysisProps & Section<'update'>){
+ const remove=async (id:string)=>{if(await ask('Remove this statement and recalculate your subscriptions?')){const next=removeImport(data,id);update(next,'Import removed',next.txns.length||next.manual?.length?'':'Import')}}
  return <><div className="between wrap"><h1 className="display-hero">Import history</h1><button className="btn-primary" onClick={()=>go('Import')}>Import statement</button></div>
  <p className="lead">{data.txns.length.toLocaleString()} rows across {countTitle(report.covered.size,'account')} · {report.credits.length} credits</p>
  <div className="split drift"><div><h2 className="heading ruled">Statement coverage</h2>
  {[...report.covered.values()].map(({name,rows,ms,gaps})=>{
- let start=+rows[0].date.slice(0,4),end=+rows.at(-1).date.slice(0,4)
- return <div className="coverage" key={name}><h3>{name}</h3><p className="fine">{long(rows[0].date)} to {long(rows.at(-1).date)}</p>
+ let start=+rows[0].date.slice(0,4),end=+rows[rows.length-1].date.slice(0,4)
+ return <div className="coverage" key={name}><h3>{name}</h3><p className="fine">{long(rows[0].date)} to {long(rows[rows.length-1].date)}</p>
  {Array.from({length:Math.min(50,end-start+1)},(_,i)=>start+i).map(year=><div key={year} className="yr"><small>{year}</small>{Array.from({length:12},(_,i)=>{let m=monthStr(year*12+i);return <span key={m} title={month(m+'-01')+(ms.has(m)?' · Activity':gaps.includes(m)?' · Missing':' · Outside range')} className={ms.has(m)?'present':gaps.includes(m)?'missing':''}>{short(m+'-01')[0]}</span>})}</div>)}
  <p className="fine">{gaps.length?'No rows in '+gaps.map(m=>month(m+'-01')).join(', '):'Activity in every month between the first and last row.'}</p></div>})}
  <p className="fine pad">Coloured months contain at least one transaction. Partial statements can still leave gaps.</p>
@@ -967,11 +1019,11 @@ function Records({data,report,go,update}){
  <section><h2 className="heading ruled">Imported files</h2>{[...(data.imports||[])].reverse().map(b=><div className="coverage" key={b.id}><h3>{b.file}</h3><p className="fine">{b.source} · {long(b.date.slice(0,10))}</p><p>{b.count.toLocaleString()} rows added · {b.skipped} repeats ignored</p><button className="danger" onClick={()=>remove(b.id)}>Remove statement</button></div>)}
  {data.txns.some(t=>!t.batch)&&<p className="fine pad">Earlier transactions have no recorded import file.</p>}</section></div></>
 }
-function Refunds({data,id,report,go,update}){
+function Refunds({data,id,report,go,update}:AnalysisProps & Section<'update'|'id'>){
  const [q,Q]=useState(''),[key,K]=useState(id)
  const rows=useMemo(()=>data.txns.filter(t=>t.amount>0).slice().reverse(),[data])
  const row=rows.find(r=>stamp(r)===key),claim=data.claims?.[key]
- const save=e=>{e.preventDefault();const {cost,due}=e.currentTarget.elements;update({...data,claims:{...data.claims,[key]:{amount:+cost.value,due:due.value}}},'Refund added to Discover');K('');Q('')}
+ const save=(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();const form=new FormData(e.currentTarget);update({...data,claims:{...data.claims,[key]:{amount:Number(form.get('cost')),due:String(form.get('due'))}}},'Refund added to Discover');K('');Q('')}
  return <><h1 className="display-hero">Track a refund</h1><p className="lead">Select the original payment. Enter the terms the merchant promised so Found it can check your credits.</p>
  <div className="split drift"><section>
  {row?<form className="formBlock" onSubmit={save}><button type="button" className="link" onClick={()=>K('')}>Choose another payment</button><h2 className="heading">{row.description}</h2><p className="fine">{long(row.date)} · {money(row.amount)} · {row.ref}</p><label>Expected refund ({unit})<input name="cost" className="input" type="number" required min=".01" step=".01" max={row.amount} defaultValue={claim?.amount||row.amount}/></label><DateField label="Promised by" key={key} name="due" min={row.date} initial={claim?.due}/><button className="btn-primary">Save refund</button>{claim&&<button className="btn-ghost" type="button" onClick={()=>{let claims={...data.claims};delete claims[key];update({...data,claims},'Tracking stopped');K('')}}>Stop tracking</button>}</form>:<>
@@ -979,7 +1031,7 @@ function Refunds({data,id,report,go,update}){
  {rows.filter(r=>(r.description+' '+r.ref).toLowerCase().includes(q.toLowerCase())).slice(0,12).map((t,i)=><button className="entry" key={i} onClick={()=>K(stamp(t))}><span>{t.description}<small>{long(t.date)} · {t.ref||t.source}</small></span>{money(t.amount)}</button>)}</>}
  </section><div><h2 className="heading ruled">Credit matches</h2>{!report.refunds.length&&<p className="pad fine">No matching refund credits or tracked payments yet.</p>}{report.refunds.map(f=><button className="entry" key={f.id} onClick={()=>go('Investigation',f)}><span>{f.name}<small>{f.title}</small></span>{effect(f)}<ChevronRight/></button>)}</div></div></>
 }
-function Lab({start}){
+function Lab({start}:{start:(i:number,part?:string)=>void}){
  return <><h1 className="display-hero">Explore a <span className="text-mute">statement.</span></h1><p className="lead">Each scenario opens a fresh sample on this device. Your private vault stays separate. Case 07 includes a promised Canva refund. Case 08 includes a sample Notion reminder.</p>
  <div className="lab">{fixtures.map((c,i)=><button key={i} className="entry" onClick={()=>start(i)}><em>{String(i+1).padStart(2,'0')}</em><span>{c.title}<small>{c.currency} · {c.count.toLocaleString()} transactions</small></span><ArrowRight/></button>)}</div>
  <div className="pad"><h2 className="heading">Test a cancellation</h2><p className="fine pad">Open the first statement. Mark Headspace cancelled, then import the second part in the same sample.</p>
@@ -988,8 +1040,8 @@ function Lab({start}){
 
 import {processFile} from './lib/importer'
 import { Bell, Users, CalendarCheck, Landmark, ReceiptText, SlidersVertical, ChartPie, GitCompare, Store } from 'lucide-react'
-function Links({go,s=undefined,items}: {go:Function;s?:unknown;items:[string,string,any][]}){return <div className="nextLinks">{items.map(([key,label,Icon])=><button key={key} className="link" onClick={()=>go(key,s)}><Icon/>{label}<ChevronRight/></button>)}</div>}
-function matches(s,q,asof,st){
+function Links({go,s=undefined,items}: {go:Go;s?:Service;items:[string,string,LucideIcon][]}){return <div className="nextLinks">{items.map(([key,label,Icon])=><button key={key} className="link" onClick={()=>go(key,s)}><Icon/>{label}<ChevronRight/></button>)}</div>}
+function matches(s:Service,q:string,asof:string,st:string){
  let t=q.trim().toLowerCase(),full=[s.name,s.category,...s.charges.map(t=>t.description)].join(' ').toLowerCase()
  if(!t||full.includes(t))return true
  let annual=/per year|a year|annually/.test(t),amount=s.monthly*(annual?12:1)
@@ -1003,9 +1055,9 @@ function matches(s,q,asof,st){
  t=t.replace(/(?:per |a )?(?:month|year)\b|annually|\b(show|find|my|me|all|subscriptions?|services?|plans?|costing|that|cost|tools?|are|and|with|for)\b/g,' ')
  return t.split(/\s+/).every(w=>!w||full.includes(w)||s.cadence===w)
 }
-const opt=(d,s)=>d.options?.[s.id]||{}
-const railOf=(d,s)=>opt(d,s).method|| (s.charges.length?pay(s.charges.at(-1)):'Unassigned')
-function ExtraPage({page,data,update,s,all,subs,asof,report,go,id}){
+const opt=(d:Data,s:Service):Partial<PlanOptions>=>d.options?.[s.id]||{}
+const railOf=(d:Data,s:Service)=>opt(d,s).method|| (s.charges.length?pay(s.charges[s.charges.length-1]):'Unassigned')
+function ExtraPage({page,data,update,s,all,subs,asof,report,go,id}:PageProps){
  let p={data,update,s,all,subs,asof,report,go,id}
  switch(page){
  case 'Trials':return <Trials {...p} asof={p.data.sample?p.asof:localDay()}/>
@@ -1015,20 +1067,20 @@ function ExtraPage({page,data,update,s,all,subs,asof,report,go,id}){
  case 'Budgets':return <Budgets {...p}/>
  case 'Methods':return <Methods {...p}/>
  case 'Verification':return <Verification {...p}/>
- case 'Timeline':return s?<Timeline {...p}/>:null
- case 'Plan':return s?<Plan {...p}/>:null
+ case 'Timeline':return s?<Timeline {...p} s={s}/>:null
+ case 'Plan':return s?<Plan {...p} s={s}/>:null
  }
  return null
 }
 function PageTitle({kicker,title,tail,children}:{kicker:string;title:string;tail:string;children?:ReactNode}){
  return <div className="newHead"><div><p>{kicker}</p><h1 className="display-hero">{title} <span className="text-mute">{tail}</span></h1></div>{children}</div>
 }
-function Trial({data,id,update,asof}){
+function Trial({data,id,update,asof}:Section<'data'|'id'|'update'|'asof'>){
  const items=data.trials||[],old=items.find(t=>t.id===id)
  const [paid,setPaid]=useState(old?.date||addDays(asof,14))
  const [cycle,setCycle]=useState(old?.annual?1:0),[name,N]=useState(old?.name||'')
  return <><PageTitle kicker="Renewals" title={old?'Edit your':'Track a'} tail="free trial."/>
- <div className="split equal newArea"><form className="editor formBlock" onSubmit={e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.currentTarget)),t={id:old?.id||crypto.randomUUID(),name:name.trim(),date:f.date,amount:+f.cost,annual:!!cycle,deadline:f.deadline||f.date};update({...data,trials:[...items.filter(x=>x.id!==id),t]},'Trial saved','back')}}>
+ <div className="split equal newArea"><form className="editor formBlock" onSubmit={e=>{e.preventDefault();let f=Object.fromEntries(new FormData(e.currentTarget)),t={id:old?.id||crypto.randomUUID(),name:name.trim(),date:String(f.date),amount:+f.cost,annual:!!cycle,deadline:String(f.deadline||f.date)};update({...data,trials:[...items.filter(x=>x.id!==id),t]},'Trial saved','back')}}>
  <label>Service<Suggest maxLength={64} pattern=".*[^ ].*" required initial={name} onValue={N}/></label>
  <DateField label="First paid date" name="date" value={paid} onValue={setPaid}/>
  <DateField label="Cancel by (optional)" name="deadline" required={false} max={paid} initial={old?.deadline}/>
@@ -1036,7 +1088,7 @@ function Trial({data,id,update,asof}){
  <button className="btn-primary">Save trial</button>{old&&<button type="button" className="link" onClick={()=>update({...data,trials:items.filter(t=>t.id!==id)},'Trial removed','back')}>Remove trial</button>}
  </form><aside className="panel"><div className="identity"><Brand s={{name:name||'Trial'}}/><h2 className="heading">{name||'Trial details'}</h2></div><p className="fine pad">Use the dates from your confirmation email. A statement can show a first payment, but it cannot tell us when a free trial began.</p><p className="fine pad">A trial stays outside your spending total until you add a plan or import its payments.</p></aside></div></>
 }
-function Trials({data,asof,go,update}){
+function Trials({data,asof,go,update}:Section<'data'|'asof'|'go'|'update'>){
  let list=[...data.trials||[]].sort((a,b)=>a.deadline.localeCompare(b.deadline))
  return <><PageTitle kicker={'Renewals · '+long(asof)} title="Free" tail="trials."><button className="btn-primary" onClick={()=>go('Trial')}><Plus/> Add trial</button></PageTitle>
  <p className="lead">Check the cancellation deadline before a free period ends.</p>
@@ -1044,7 +1096,7 @@ function Trials({data,asof,go,update}){
  {list.length===0&&<p className="ruled pad">No trials tracked yet. Add the first paid date and the amount you expect.</p>}
  {list.map(t=><ServiceRow key={t.id} s={t} go={(_,x)=>go('Trial',x)} sub={(t.deadline<asof?'Deadline passed · ':'Cancel by ')+long(t.deadline)+' · First bill '+long(t.date)} end={money(t.amount)+(t.annual?' / yr':' / mo')}><button className="iconBtn" aria-label={'Export '+t.name} onClick={()=>exportICS([{date:t.deadline,s:t,trial:true}],data.lead??3)}><CalendarPlus/></button></ServiceRow>)}</>
 }
-function Reminders({all,asof,data,update,go}){
+function Reminders({all,asof,data,update,go}:Section<'all'|'asof'|'data'|'update'|'go'>){
  if(!data.sample&&asof<localDay())asof=localDay()
  const [days,D]=useState(data.lead??3)
  let events=[...renewals(all,asof,asof,next(asof,'yearly')),...(data.trials||[]).filter(t=>t.deadline>=asof).map(s=>({s,date:s.deadline,trial:true}))].sort((a,b)=>a.date.localeCompare(b.date))
@@ -1055,28 +1107,28 @@ function Reminders({all,asof,data,update,go}){
  <p className="fine">Import the .ics file into your calendar to receive alerts. It includes a year of expected renewals and upcoming trial deadlines. Dates are based on {long(asof)}. Calendar files are snapshots and contain service names.</p></aside></div></>
 }
 
-function Budgets({data,update,all}){
+function Budgets({data,update,all}:Section<'data'|'update'|'all'>){
  const [limits,L]=useState(data.limits||{}),cats=['All subscriptions',...new Set([...all.map(s=>s.category||'Uncategorised'),...Object.keys(limits).filter(x=>x!=='All subscriptions')])]
  return <><PageTitle kicker="Spending" title="Monthly" tail="budgets."/><p className="lead">Compare active plans with your monthly limits. Annual charges are spread over twelve months.</p>
  <form className="newArea" onSubmit={e=>{e.preventDefault();update({...data,limits:Object.fromEntries(Object.entries(limits).filter(([k,v])=>Number(v)>0))},'Budgets saved')}}>
  {cats.map((c,i)=>{
- let value=sum(i?all.filter(s=>(s.category||'Uncategorised')===c):all),v=Number(limits[c]||0)
+ let value=sum(i?all.filter(s=>(s.category||'Uncategorised')===c):all,'monthly'),v=Number(limits[c]||0)
  return <div className="budgetLine" key={c}><div><div className="between"><h2>{c}</h2><span>{money(value)}</span></div><div className="track"><i style={{width:(v?Math.min(100,value/v*100):0)+'%',background:value>v&&v?'#ab431b':undefined}}/></div></div>
  <label className="fine">Limit ({unit})<input type="number" min=".01" step=".01" max="999999999" aria-label={c+' monthly limit'} placeholder="No limit" className="input" value={limits[c]||''} onChange={e=>L({...limits,[c]:e.target.value})}/></label>
  <span className="fine">{v?money(Math.abs(v-value))+(value>v?' over':' left'):''}</span></div>})}
  <button className="btn-primary padTop">Save budgets</button></form></>
 }
-function Methods({data,all,go}){
+function Methods({data,all,go}:Section<'data'|'all'|'go'>){
  let rails=[...new Set<string>(all.map(s=>railOf(data,s)))]
  return <><PageTitle kicker="Spending" title="Payment" tail="methods."/><p className="lead">Grouped by the latest payment method or your own label. Open a service to edit its payment details.</p>
  <div className="newArea">{rails.map(r=>{let list=all.filter(s=>railOf(data,s)===r)
- return <section className="accountGroup" key={r}><div className="between ruled"><h2 className="heading">{r}</h2><span>{money(sum(list))} / mo</span></div>{list.map(s=><ServiceRow key={s.id} go={go} s={s} end={money(s.monthly)} sub={s.cadence}/>)}</section>})}{!rails.length&&<p>No active plans to group.</p>}</div></>
+ return <section className="accountGroup" key={r}><div className="between ruled"><h2 className="heading">{r}</h2><span>{money(sum(list,'monthly'))} / mo</span></div>{list.map(s=><ServiceRow key={s.id} go={go} s={s} end={money(s.monthly)} sub={s.cadence}/>)}</section>})}{!rails.length&&<p>No active plans to group.</p>}</div></>
 }
-function Plan({s,data,update,asof}){
+function Plan({s,data,update,asof}:Section<'data'|'update'|'asof'> & {s:Service}){
  const o=opt(data,s),[v,V]=useState({method:o.method||'',annual:o.annual??(s.cadence==='yearly'?s.amount:''),monthly:o.monthly??(s.cadence==='monthly'?s.amount:''),payer:o.payer||'',expected:o.expected||'',received:o.received||'',logo:o.logo||''})
- const field=(k,label,num=true,placeholder='')=><label>{label}<input className="input" aria-describedby={k==='method'?'payment-hint':undefined} type={num?'number':'text'} value={v[k]} maxLength={48} min={0} step=".01" max={k==='expected'?s.amount:99999999} placeholder={placeholder} onChange={e=>V({...v,[k]:e.target.value})}/></label>
+ const field=(k:keyof PlanOptions,label:string,num=true,placeholder='')=><label>{label}<input className="input" aria-describedby={k==='method'?'payment-hint':undefined} type={num?'number':'text'} value={v[k]} maxLength={48} min={0} step=".01" max={k==='expected'?s.amount:99999999} placeholder={placeholder} onChange={e=>V({...v,[k]:e.target.value})}/></label>
  const [logoError,LE]=useState('')
- async function addLogo(e){
+ async function addLogo(e:React.ChangeEvent<HTMLInputElement>){
   let f=e.target.files?.[0];if(!f)return
   try{if(f.size>1000000||f.type!=='image/png')throw Error()
   let img=await createImageBitmap(f);if(!img.width||!img.height||img.width*img.height>4000000)throw Error()
@@ -1085,19 +1137,19 @@ function Plan({s,data,update,asof}){
   V(old=>({...old,logo:c.toDataURL()}));LE('')
   }catch{LE('Choose a valid PNG smaller than 1 MB and 4 megapixels.')}
  }
- const diff=12*v.monthly-v.annual
+ const diff=12*Number(v.monthly)-Number(v.annual)
  return <><PageTitle kicker={s.name} title="Plan" tail="details."/>
  <div className="split equal newArea"><form className="editor formBlock" onSubmit={e=>{e.preventDefault();update({...data,recentLogos:brands[v.logo]?[v.logo,...(data.recentLogos||[]).filter(k=>k!==v.logo)].slice(0,5):data.recentLogos,options:{...data.options,[s.id]:v},meta:{...data.meta,[s.id]:{...data.meta?.[s.id],logo:v.logo}}},'Plan details saved','back')}}>
- {field('method','Payment label',false,s.charges.length?pay(s.charges.at(-1)):'e.g. Personal card')}<p id="payment-hint" className="fine fieldHint">Use a nickname. Leave out account and card numbers.</p>
+ {field('method','Payment label',false,s.charges.length?pay(s.charges[s.charges.length-1]):'e.g. Personal card')}<p id="payment-hint" className="fine fieldHint">Use a nickname. Leave out account and card numbers.</p>
  <LogoPicker name={s.name} value={v.logo} recent={data.recentLogos} set={logo=>V({...v,logo})}/>
  <label className="link pngLink">Use a logo from this device<input className="sr-only" type="file" accept="image/png" onChange={addLogo}/></label>{logoError&&<p role="alert">{logoError}</p>}<h2 className="heading">Compare prices</h2><div className="fields">{field('monthly','Monthly price')}{field('annual','Annual price')}</div>
  <h2 className="heading">Shared subscription</h2>{field('payer','Shared with',false,'Name or group')}<div className="fields">{field('expected','Their share per bill')}{field('received','Received this bill')}</div>
  <button className="btn-primary">Save details</button></form>
- <aside className="panel formBlock planSummary"><div className="identity"><Brand s={{...s,logo:v.logo}}/><h2 className="heading">{s.name}</h2></div><p className="fine">Your contribution per {per[s.cadence]}</p><Total n={Math.max(0,s.amount-v.received)} compact/>
- <p>{money(Math.max(0,+v.expected-v.received))} outstanding</p><p className="fine">These amounts apply to the current bill. Your bank total still reflects the full charge.</p>
- <h2 className="heading">Plan comparison</h2>{v.monthly&&v.annual?<><p>{money(v.monthly*12)} billed monthly over a year</p><p>{money(+v.annual)} paid annually</p><p>{diff===0?'Both plans cost the same.':(diff>0?'Annual':'Monthly')+' billing saves '+money(Math.abs(diff))+' a year.'}</p></>:<p className="fine">Enter both prices in {unit} to compare a full year.</p>}</aside></div></>
+ <aside className="panel formBlock planSummary"><div className="identity"><Brand s={{...s,logo:v.logo}}/><h2 className="heading">{s.name}</h2></div><p className="fine">Your contribution per {per[s.cadence]}</p><Total n={Math.max(0,s.amount-Number(v.received))} compact/>
+ <p>{money(Math.max(0,+v.expected-Number(v.received)))} outstanding</p><p className="fine">These amounts apply to the current bill. Your bank total still reflects the full charge.</p>
+ <h2 className="heading">Plan comparison</h2>{v.monthly&&v.annual?<><p>{money(Number(v.monthly)*12)} billed monthly over a year</p><p>{money(+v.annual)} paid annually</p><p>{diff===0?'Both plans cost the same.':(diff>0?'Annual':'Monthly')+' billing saves '+money(Math.abs(diff))+' a year.'}</p></>:<p className="fine">Enter both prices in {unit} to compare a full year.</p>}</aside></div></>
 }
-function Timeline({s,data,report}){
+function Timeline({s,data,report}:Section<'data'|'report'> & {s:Service}){
  let events=s.charges.map(t=>({date:t.date,title:'Payment',sub:pay(t)+' · '+(t.ref||t.description),amount:money(t.amount)}))
  for(let x of s.steps?.slice(1)||[])events.push({date:x.date,title:'Price changed',sub:'First payment at the new rate',amount:x.row.fx?x.row.fx+' '+x.v:money(x.v)})
  for(let f of report.refunds)if(s.charges.includes(f.rows[0]))for(let t of f.rows.slice(1))events.push({date:t.date,title:'Refund',sub:t.description,amount:'+'+money(-t.amount)})
@@ -1106,10 +1158,10 @@ function Timeline({s,data,report}){
  return <><PageTitle kicker="Subscription timeline" title={s.name} tail="history."/><p className="lead">{s.charges.length} recorded payments · {money(sum(s.charges,'amount'))} charged</p>
  <div className="newArea">{events.sort((a,b)=>b.date.localeCompare(a.date)).map((x,i)=><div className="historyLine" key={i}><time>{long(x.date)}</time><div>{x.title}<p className="fine">{x.sub}</p></div><span>{x.amount}</span></div>)}{!events.length&&<p>Import matching payments to start this history.</p>}</div></>
 }
-function ReviewMonth({data,subs,asof,go,report}){
+function ReviewMonth({data,subs,asof,go,report}:AnalysisProps & Section<'asof'|'subs'>){
  let months=[...new Set<string>(data.txns.map(t=>monthStart(t.date)))].sort().reverse(),[date,D]=useState(months[0]||monthStart(asof)),before=next(date,'monthly',-1)
  let complete=months.includes(before)
- const spend=(s,m)=>sum(s.charges.filter(t=>monthStart(t.date)===m),'amount')
+ const spend=(s:Service,m:string)=>sum(s.charges.filter(t=>monthStart(t.date)===m),'amount')
  let rows=subs.filter(s=>data.status[s.id]!=='excluded').map(s=>({...s,now:spend(s,date),then:spend(s,before)})).filter(s=>s.now||s.then).sort((a,b)=>Math.abs(b.now-b.then)-Math.abs(a.now-a.then))
  let delta=sum(rows,'now')-sum(rows,'then')
  return <><PageTitle kicker="Discover" title="Monthly" tail="review."><MonthPicker available={months} value={date} set={D}/></PageTitle>
@@ -1118,7 +1170,7 @@ function ReviewMonth({data,subs,asof,go,report}){
  <h2 className="heading ruled pad">Findings from this month</h2><p className="fine noFindings">No open findings for this month.</p>{report.findings.filter(f=>(f.type==='Price history'?f.s.steps.slice(1).some(t=>monthStart(t.date)===date):f.rows.some(t=>monthStart(t.date)===date))&&!f.decision&&f.type!=='Usage').map(f=><FindingRow key={f.key} f={f} go={go}/>)}</>
 }
 
-function verification(s,d){
+function verification(s:Service,d:Data){
  const start=d.cancelledAt?.[s.id],base=s.base||s.charges
  let rec={...s,amountSaved:0,detail:'Waiting for statement coverage',state:'Awaiting verification'}
  if(!start||!base.length)return rec
@@ -1139,54 +1191,59 @@ function verification(s,d){
  }
  return missed?{...rec,state:'Verified',detail:missed+' expected '+(missed===1?'payment':'payments')+' absent · '+pay(last),amountSaved:missed*last.amount}:{...rec,detail:'Check the period around '+long(due)}
 }
-function Verification({data,subs,go,asof}){
+function Verification({data,subs,go,asof}:Section<'data'|'subs'|'go'|'asof'>){
  let list=subs.filter(s=>data.status[s.id]==='cancelled').map(s=>verification(s,data))
- let waiting=subs.filter(s=>data.status[s.id]==='pending')
+ let waiting=subs.filter(s=>data.status[s.id]==='pending').map(s=>({...s,amountSaved:0,detail:'Pending cancellation',state:'Planned'}))
  return <><PageTitle kicker="Savings" title="After" tail="cancellation."/>
  <div className="split equal newArea"><div><p>Estimated avoided charges through {long(asof)}</p><Total n={sum(list,'amountSaved')}/><p className="fine">Uses the last billed rate. We check for account activity on both sides of a due date within five days. A matching amount or missing coverage keeps it unverified. This cannot confirm your provider closed the account.</p></div>
  <section><h2 className="heading ruled">Cancellation checks</h2>{[...list,...waiting].map(s=><ServiceRow key={s.id} s={s} go={go} sub={s.amountSaved?'Verified · '+s.detail:s.detail||'Pending cancellation'} end={s.amountSaved?money(s.amountSaved):s.state||'Planned'}/>)}
  {!list.length&&!waiting.length&&<p className="fine pad">Mark a subscription pending or cancelled to track it here. Import the next statement to check for new payments.</p>}
  <button className="link padTop" onClick={()=>go('Import')}>Import next statement <ArrowRight/></button></section></div></>
 }
-function ScanReview({scan,onData,close}){
+function ScanReview({scan,onData,close}:{scan:ScanDraft;onData:ReadStatement;close:()=>void}){
  const [focus,Focus]=useState(-1),[csv,C]=useState(scan.csv),[err,E]=useState(''),[companion,Companion]=useState<{n:number;issues:{i:number;x:import('./lib/detect').Txn;y?:import('./lib/detect').Txn}[];body:string;total:number;name:string}|null>(null)
- const parseRows=text=>{const f=read(text);return convert(f.rows,f.map,f.dayFirst,f.positive,f.h)}
- async function compareFile(e){
+ const firstPage=scan.scans.find(page=>page.pg===1&&page.rows.length>0)
+ const [opening,setOpening]=useState(firstPage?.opening?.toFixed(2))
+ const parseRows=(text:string)=>{const f=read(text);return convert(f.rows,f.map,f.dayFirst,f.positive,f.h)}
+ async function compareFile(e:React.ChangeEvent<HTMLInputElement>){
  let f=e.target.files?.[0];e.target.value='';if(!f)return
  try{
  if(f.size>16000000)throw Error('Choose a file under 16 MB.')
  const body=await f.text(),a=parseRows(csv),b=parseRows(body)
  if(!b.length||b.length!==read(body).rows.length)throw Error('Check the column headings in your CSV.')
- const same=(x,y)=>y&&x.date===y.date&&x.amount===y.amount&&(x.balance==null||y.balance==null||x.balance===y.balance)
+ const same=(x:Posting,y?:Posting)=>y&&x.date===y.date&&x.amount===y.amount&&(x.balance==null||y.balance==null||x.balance===y.balance)
  let n=a.filter((x,i)=>same(x,b[i])).length
  if(n<Math.max(a.length,b.length)*.7)throw Error('These files do not appear to cover the same rows in the same order. Please check the CSV.')
  const issues=a.flatMap((x,i)=>same(x,b[i])?[]:[{i,x,y:b[i]}])
  Companion({n,issues,body,total:b.length,name:f.name});E('')
  }catch(e){E(e instanceof Error?e.message:String(e));Companion(null)}
  }
- return <div className="formBlock scanPage"><h1 className="display-lg">Review scanned pages</h1><p>{scan.scans.length} pages needed text recognition. The draft may omit rows, misread numbers or lose credit signs. Compare every page with the original before importing.</p>
- <p className="fine">{scan.csv.split('\n').length-1} draft rows. Amounts are reconstructed from running balances where possible. Dates, merchant names and references may contain recognition errors.</p>
+ return <div className="formBlock scanPage"><h1 className="display-lg">Review scanned pages</h1><p>{countTitle(scan.scans.length,'page')} needed text recognition. The draft may omit rows, misread numbers or lose credit signs. Compare every page with the original before importing.</p>
+ {scan.scans.some(x=>!x.rows.length)&&<p role="alert">No rows recognised on {scan.scans.filter(x=>!x.rows.length).map(x=>'page '+x.pg).join(', ')}. Compare these pages with the original before continuing.</p>}
+ {scan.scans.some(x=>x.review>0)&&<p className="fine">Check dates, amounts and balances in the draft. Correct blank or conflicting amounts before continuing.</p>}
+ <p className="fine">{countTitle(scan.csv.split('\n').length-1,'draft row')}. Amounts are reconstructed from running balances where possible. Dates, merchant names and references may contain recognition errors.</p>
  <section className="panel formBlock"><h2 className="heading">Check against a CSV</h2><p className="fine">If you have the same statement as a CSV, compare dates, signed amounts and available balances in posting order.</p>
  <FileButton label="Matching CSV" accept=".csv" onChange={compareFile}/>
  {companion&&<><p>{companion.n} of {companion.total} rows match on date, amount and available balance.</p>{companion.issues.slice(0,5).map(({i,x,y})=><button className="link mismatch" key={i} onClick={()=>{Focus(i+1);document.getElementById('draft')?.scrollIntoView({block:'start'})}}>Check row {i+1} · PDF {x.date} / {-x.amount} · CSV {y?y.date+' / '+(-y.amount):'missing'} <ArrowRight/></button>)}<button className="btn-secondary" onClick={()=>onData(companion.body,companion.name)}>Use the CSV instead</button></>}
  </section>
- <details><summary>View recognised text</summary>{scan.scans.map(x=><details key={x.pg}><summary>Page {x.pg} · {x.rows.length} draft rows</summary><pre className="ocrText">{x.raw}</pre></details>)}</details>
- <ScanTable csv={csv} set={v=>{C(v);Companion(null)}} focus={focus} setFocus={Focus}/><details><summary>Advanced CSV editor</summary><label>Editable CSV draft, including text pages<textarea className="input" rows={10} style={{height:260,whiteSpace:'pre',overflow:'auto',fontSize:13}} value={csv} onChange={e=>{C(e.target.value);Companion(null)}}/></label></details>
+ <details><summary>View recognised text</summary>{scan.scans.map(x=><details key={x.pg}><summary>Page {x.pg} · {countTitle(x.rows.length,'draft row')}</summary><pre className="ocrText">{x.raw}</pre></details>)}</details>
+ <ScanTable csv={csv} set={v=>{C(v);Companion(null);E('')}} focus={focus} setFocus={Focus}/><details><summary>Advanced CSV editor</summary><label>Editable CSV draft, including text pages<textarea className="input" rows={10} style={{height:260,whiteSpace:'pre',overflow:'auto',fontSize:13}} value={csv} onChange={e=>{C(e.target.value);Companion(null);E('')}}/></label></details>
  <form className="formBlock" onSubmit={e=>{e.preventDefault();try{let x=read(csv),rows=convert(x.rows,x.map,x.dayFirst,x.positive,x.h)
  if(!rows.length||rows.length!==x.rows.length)throw Error('Fill in each date, description and signed amount. Debits must be negative.')
- let mismatch=rows.find((t,i)=>i&&t.balance!=null&&rows[i-1].balance!=null&&monthIndex(t.date)-monthIndex(rows[i-1].date)<=1&&Math.abs(rows[i-1].balance!-t.amount-t.balance)>.005)
+ const mismatch=findBalanceMismatch(rows,opening===undefined?undefined:Number(opening))
  if(mismatch)throw Error('Check the balance and amount near '+mismatch.date+' · '+mismatch.description)
  onData(csv,scan.name)}catch(e){E(e instanceof Error?e.message:String(e))}}}>
+ {opening!==undefined&&<label>Opening balance on page 1<input className="input" type="number" step="0.01" required value={opening} onChange={e=>{setOpening(e.target.value);E('')}}/></label>}
  <label><input type="checkbox" required/> I compared the rows and amounts with the original statement.</label>
  {err&&<p role="alert">{err}</p>}<div className="extra"><button className="btn-primary">Review mapping</button><button type="button" className="link" onClick={close}>Choose another file</button></div></form></div>
 }
 
-function ScanTable({csv,set,focus,setFocus}){
+function ScanTable({csv,set,focus,setFocus}:{csv:string;set:(s:string)=>void;focus:number;setFocus:(n:number)=>void}){
  const lines=useMemo(()=>csv.split('\n'),[csv]),n=lines.length-1
  let page=Math.max(0,Math.min(Math.floor((Math.abs(focus)-1)/10),Math.ceil(n/10)-1)),first=page*10+1
  let fields=['Date','Merchant','Signed amount','Balance','Reference','Currency','Payment method','Original amount','Original currency','FX rate']
- function rowChange(i,k,v){let r=splitRow(lines[i]),a=lines.slice();r[k]=v.replace(/[\r\n]/g,' ');a[i]=r.map(x=>'"'+x.replaceAll('"','""')+'"').join(',');set(a.join('\n'))}
- function jump(i){setFocus(Math.max(1,Math.min(i,n)))}
+ function rowChange(i:number,k:number,v:string){let r=splitRow(lines[i]),a=lines.slice();r[k]=v.replace(/[\r\n]/g,' ');a[i]=r.map(x=>'"'+x.replaceAll('"','""')+'"').join(',');set(a.join('\n'))}
+ function jump(i:number){setFocus(Math.max(1,Math.min(i,n)))}
  return <section id="draft" className="draft">
  <div className="between wrap"><h2 className="heading">Statement draft</h2>
  <div className="rowActions"><button className="iconBtn" aria-label="Previous rows" disabled={first===1} onClick={()=>jump(first-10)}><ChevronLeft/></button><span>{first} to {Math.min(first+9,n)} of {n}</span><button className="iconBtn" aria-label="Next rows" disabled={first+10>n} onClick={()=>jump(first+10)}><ChevronRight/></button></div></div>

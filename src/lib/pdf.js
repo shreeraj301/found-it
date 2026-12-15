@@ -17,6 +17,8 @@ function dateStr(d){
  return [y,b,a].join('-')
 }
 const num=s=>Math.round(Number(s.replace(/[(),+]/g,''))*100)
+// Explicit signs keep credit-only PDFs from being inferred as positive expenses.
+export const statementHeader='Date,Description,Signed amount,Balance,Reference,Currency,Channel,Original Amount,Original Currency,FX Rate'
 export async function extract(bytes){
  const text=raw(bytes)
  if(text.includes('/Encrypt'))throw Error('This PDF is password protected. Import its matching CSV or an unlocked text copy.')
@@ -24,7 +26,7 @@ export async function extract(bytes){
  const pages=[...text.matchAll(/\/Contents\s+(\d+)\s+0\s+R/g)]
  if(/\/Subtype\s*\/Image\b/.test(text))throw Error('This PDF contains scanned pages or images. Choose its CSV for complete coverage.')
  if(!pages.length||pages.length>350)fail()
- let head='Date,Description,Amount,Balance,Reference,Currency,Channel,Original Amount,Original Currency,FX Rate',csv=[head],size=0
+ let csv=[statementHeader],size=0
  let objects=new Map([...text.matchAll(/(?:^|\n)(\d+) 0 obj\b([\s\S]*?)endobj/g)].map(m=>[m[1],m[2]]))
  for(const [,ref] of pages){
  let obj=objects.get(ref)||'',stream=obj.match(/\bstream\r?\n([\s\S]*?)endstream/)?.[1]

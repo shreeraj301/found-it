@@ -15,7 +15,7 @@ for (const f of ["ledger.js", "flow.ts", "detect.ts", "sample.ts", "vault.ts"])
       },
     }).outputText,
   )
-const { merge, read, convert, items, next } = require(sim + "/flow"),
+const { merge, read, convert, items, next, findBalanceMismatch } = require(sim + "/flow"),
   { inspect } = require(sim + "/ledger"),
   { parseCSV } = require(sim + "/detect")
 const parse = (s) => {
@@ -285,6 +285,14 @@ async function vaultCheck() {
       assert.equal(x.split[3].length, 1)
     }
   }
+  // The signed amount column produced by PDF import has a fixed sign convention.
+  assert.equal(parse("Date,Description,Signed amount\n2026-01-09,Refund,10.00")[0].amount, -10)
+  assert.equal(parse("Date,Description,Debit\n2026-01-09,Coffee,10.00")[0].amount, 10)
+  const checked = parse("Date,Description,Signed amount,Balance\n2026-01-01,Fee,-10,90\n2026-01-02,Refund,10,100")
+  assert.equal(findBalanceMismatch(checked, 100), undefined)
+  assert.equal(findBalanceMismatch(checked, 101), checked[0])
+  checked[1].balance = 110
+  assert.equal(findBalanceMismatch(checked, 100), checked[1])
   assert.equal(out.sample.monthly, 168.53)
   assert.equal(out.sample.annual, 2022.4)
   assert.equal(out.sample.july, 156.95)

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "test": "node tests/regression.cjs",
-    "build": "vite build",
+    "test:ocr": "node tests/ocr.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "format": "oxfmt"
   },
