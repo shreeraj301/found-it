@@ -1,4 +1,4 @@
-export type Txn = { date: string; description: string; amount: number }
+export type Txn = { ref?:string; channel?:string; currency?:string; balance?:number; original?:number; fx?:string; date: string; description: string; amount: number }
 export type Cadence = "weekly" | "monthly" | "quarterly" | "yearly"
 export type Sub = {
   id: string
@@ -16,7 +16,7 @@ export type Sub = {
 }
 
 // --- CSV parsing ---------------------------------------------------------
-export function splitRow(line: string): string[] {
+export function splitRow(line: string, delimiter = ","): string[] {
   const out: string[] = []
   let cur = "",
     q = false
@@ -29,7 +29,7 @@ export function splitRow(line: string): string[] {
       } else if (c === '"') q = false
       else cur += c
     } else if (c === '"') q = true
-    else if (c === "," || c === ";" || c === "\t") {
+    else if (c === delimiter) {
       out.push(cur.trim())
       cur = ""
     } else cur += c
@@ -209,4 +209,12 @@ export function detect(txns: Txn[]): Sub[] {
     })
   }
   return subs.sort((a, b) => b.monthly - a.monthly)
+}
+
+export function next(date:string,c:string,n=1){
+ const d=new Date(date+'T00:00Z')
+ if(['weekly','four-weekly','fortnightly'].includes(c))d.setUTCDate(d.getUTCDate()+({weekly:7,'four-weekly':28,fortnightly:14}[c]||7)*n)
+ else {const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+n*({monthly:1,quarterly:3,yearly:12,'half-yearly':6}[c]||1))
+ const last=new Date(d);last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);d.setUTCDate(Math.min(day,last.getUTCDate()))}
+ return d.toISOString().slice(0,10)
 }

@@ -1,5 +1,5 @@
 export const NOTE =
-  "From 8 interviews. Names changed for privacy; quotes lightly edited for length."
+  "Illustrative personas and journey scores. These examples show how a subscription review can feel."
 export const interviews = [
   {
     name: "Maya, 29",

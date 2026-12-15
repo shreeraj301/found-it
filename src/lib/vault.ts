@@ -20,12 +20,19 @@ async function get(): Promise<Record_ | undefined> {
     r.onerror = () => rej(r.error);
   });
 }
-async function put(v: Record_ | null) {
+const revision=(v?:Record_)=>v?Array.from(v.iv).join('.'):''
+export class Conflict extends Error {}
+async function put(v: Record_ | null, expected?:string) {
   const d = await db();
   return new Promise<void>((res, rej) => {
     const t = d.transaction(STORE, 'readwrite');
-    if (v) t.objectStore(STORE).put(v, KEY);
-    else t.objectStore(STORE).delete(KEY);
+    const store=t.objectStore(STORE), current=store.get(KEY)
+    current.onsuccess=()=>{
+      if(expected!==undefined&&revision(current.result)!==expected){rej(new Conflict());t.abort();return}
+      if(v)store.put(v,KEY)
+      else store.delete(KEY)
+    }
+    t.onabort=()=>rej(t.error)
     t.oncomplete = () => res();
     t.onerror = () => rej(t.error);
   });
@@ -42,7 +49,7 @@ export const hasVault = async () => !!(await get());
 export const wipeVault = () => put(null);
 
 export class Session {
-  private constructor(private key: CryptoKey, private salt: Uint8Array) {}
+  private constructor(private key: CryptoKey, private salt: Uint8Array, private version='') {}
   static async create(pass: string) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const s = new Session(await derive(pass, salt), salt);
@@ -55,13 +62,17 @@ export class Session {
     if (!rec) throw new Error('No vault');
     const key = await derive(pass, rec.salt);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv as BufferSource }, key, rec.data);
-    return { session: new Session(key, rec.salt), data: JSON.parse(dec.decode(plain)) };
+    return { session: new Session(key, rec.salt, revision(rec)), data: JSON.parse(dec.decode(plain)) };
   }
   async pack(data:unknown) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const buf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(JSON.stringify(data)));
     return { salt:this.salt,iv,data:buf }
   }
-  async save(data:unknown){ await put(await this.pack(data))
+  async erase(){await put(null,this.version)}
+  async save(data:unknown,previous:Session=this){
+    const expected=previous.version,record=await this.pack(data)
+    await put(record,expected)
+    this.version=revision(record)
   }
 }

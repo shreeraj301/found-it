@@ -121,14 +121,6 @@ export async function processFile(bytes,password,progress,live){
  scans.push(scan);rows.push(...scan.rows)
  page.cleanup()
  }
- if(scans.length){
- const used=new Set()
- for(let i=1;i<rows.length;i++){
- let parts=rows[i].split('","'),ref=parts[4]
- if(!ref)continue
- if(used.has(ref)){parts[4]='';rows[i]=parts.join('","')}else used.add(ref)
- }
- }
  return {csv:rows.join('\n'),scans}
  }finally{await worker?.terminate();await task.destroy()}
 }

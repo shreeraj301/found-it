@@ -32,7 +32,7 @@ export function Brand({s}:any){
  let uploaded=key.startsWith?.('data:image/png;base64,')
  if(uploaded||record)return <img className={'merchant '+(uploaded?'plate':record.tone)} alt="" src={uploaded?key:record.src}/>
  const words=clean(name).split(' ').filter(Boolean),t=words.length>1?words[0][0]+words.at(-1)![0]:Array.from(words[0]||name||'?').slice(0,2).join('')
- const seed=Array.from(clean(name)||name).reduce((v,c:any)=>(Math.imul(v,31)+c.codePointAt(0))>>>0,7)
+ const seed=Array.from(String(clean(name)||name)).reduce((v,c:any)=>(Math.imul(v,31)+c.codePointAt(0))>>>0,7)
  return <span aria-label={name} role="img" className="merchant monogram" style={{'--hue':seed%360} as React.CSSProperties}><span>{t.toUpperCase()}</span></span>
 }
 

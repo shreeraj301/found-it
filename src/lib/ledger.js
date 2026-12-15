@@ -1,5 +1,5 @@
 // All matches are inferred from imported postings. Keep the source row intact.
-import {merchantKey} from './detect'
+import {merchantKey,next} from './detect'
 const month=d=>d.slice(0,7)
 const daydiff=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000)
 export const monthIndex=d=>Number(d.slice(0,4))*12+Number(d.slice(5,7))-1
@@ -10,12 +10,11 @@ const known=[
  [/CHATGPT|CHAT GPT/i,'ChatGPT','AI tools'],[/\bOPEN ?AI[ *]*API\b/i,'OpenAI','AI tools'],[/CLAUDE/i,'Claude','AI tools'],[/PERPLEXITY/i,'Perplexity','AI tools'],[/MIDJOURNEY/i,'Midjourney','Creative tools'],
  [/NETFLIX/i,'Netflix','Entertainment'],[/SPOTIFY/i,'Spotify','Entertainment'],[/DISNEY PLUS/i,'Disney+','Entertainment'],[/ICLOUD/i,'iCloud','Storage'],[/GOOGLE ONE/i,'Google One','Storage'],[/DROPBOX/i,'Dropbox','Storage'],[/\b(?:(?:AMAZON|AMZN)[ *]*PRIME|PRIME (?:VIDEO|MEMBERSHIP))\b/i,'Amazon Prime','Shopping'],[/HEADSPACE/i,'Headspace','Health'],[/STRAVA/i,'Strava','Health'],[/PELOTON/i,'Peloton','Health'],[/\bYOUTUBE[ *]*MUSIC\b/i,'YouTube Music','Entertainment'],[/YOUTUBE/i,'YouTube Premium','Entertainment'],[/JIO ?FIBER/i,'JioFiber','Internet'],[/MICROSOFT 365/i,'Microsoft 365','Productivity'],[/ADOBE/i,'Adobe','Design'],[/FIGMA/i,'Figma','Design'],[/CANVA/i,'Canva','Design'],[/FRAMER/i,'Framer','Design'],[/GITHUB COPILOT/i,'GitHub Copilot','Developer tools'],[/CURSOR/i,'Cursor','Developer tools'],[/VERCEL/i,'Vercel','Developer tools'],[/EVERNOTE/i,'Evernote','Productivity'],[/NOTION/i,'Notion','Productivity'],[/ZOOM/i,'Zoom','Productivity']
 ]
-const datePlus=(d,n)=>new Date(Date.parse(d)+864e5*n).toISOString().slice(0,10)
 const rates={weekly:52/12,monthly:1,quarterly:1/3,yearly:1/12,fortnightly:26/12,'four-weekly':13/12,'half-yearly':1/6}
 const lengths={weekly:7,monthly:30.44,quarterly:91,yearly:365,fortnightly:14,'four-weekly':28,'half-yearly':182}
 export const keyOf=t=>t.identity||merchantKey(t.description)
 const pay=t=>(t.source||'Primary')+' · '+(t.channel||'Account')
-const stamp=t=>t.ref?JSON.stringify([t.source||"Primary",t.ref]):[t.date,t.description,t.amount,pay(t)].join('/')
+const stamp=t=>t.postingId??(t.ref?JSON.stringify([t.source||"Primary",t.ref]):[t.date,t.description,t.amount,pay(t)].join('/'))
 function schedule(rows){
  let gaps=rows.slice(1).map((t,i)=>daydiff(rows[i].date,t.date))
  if(!gaps.length)return
@@ -31,13 +30,14 @@ export function inspect(d){
  const ms=new Set(rows.map(t=>month(t.date))),gaps=[]
  for(let n=monthIndex(rows[0].date);n<=monthIndex(rows.at(-1).date);n++)if(!ms.has(monthStr(n)))gaps.push(monthStr(n))
  covered.set(name,{name,rows,gaps,ms})
- if(gaps.length&&ms.size>=3&&(!d.sample||d.scenario!=null))findings.push({id:'coverage/'+name,type:'Coverage',level:1,title:'Missing statement months',name,sub:gaps.length+' months with no posted rows. Review coverage before assuming payments stopped.',rows:rows.filter((t,i)=>i&&monthIndex(t.date)-monthIndex(rows[i-1].date)>1),gaps})
+ if(gaps.length&&ms.size>=3)findings.push({id:'coverage/'+name,type:'Coverage',level:1,title:'Missing statement months',name,sub:gaps.length+' months with no posted rows. Review coverage before assuming payments stopped.',rows:rows.filter((t,i)=>i&&monthIndex(t.date)-monthIndex(rows[i-1].date)>1),gaps})
  }
  const debit=tx.filter(t=>t.amount>0)
  for(let t of debit){
  const k=keyOf(t)
- if(!k||excluded.test(t.description)||/^POS |^P2P /i.test(t.description))continue
+ if(!k||excluded.test(t.description)||/^P2P /i.test(t.description))continue
  const hit=known.find(a=>a[0].test(t.description))
+ if(!hit&&/^POS /i.test(t.description))continue
  let identity=hit?.[1]||k
  if(!groups.has(identity))groups.set(identity,[])
  groups.get(identity).push(t)
@@ -47,10 +47,11 @@ export function inspect(d){
  const hit=known.find(a=>a[1]===identity)
  const id=merchantKey(raw[0].description),alias=d.aliases?.[id],name=alias||hit?.[1]||id.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase())
  if(!id)continue
- const price=t=>t.original&&t.fx?Math.round(t.original*100):Math.round(t.amount*100)
+ const uniformFX=raw.every(t=>t.fx===raw[0].fx&&t.original)
+ const price=t=>uniformFX&&t.fx?Math.round(t.original*100):Math.round(t.amount*100)
  const levels=countBy(raw,t=>price(t))
  let rows=raw.filter(t=>levels.get(price(t)).length>=2)
- if(rows.length<2||rows.length<raw.length*.55)continue
+ if(rows.length<2||(!d.cancelledAt?.[id]&&rows.length<raw.length*.55))continue
  let duos=[],omit=new Set()
  const byMonth=countBy(rows,t=>month(t.date)),weekly=schedule(rows)
  if(!['weekly','fortnightly','four-weekly'].includes(weekly)){
@@ -66,8 +67,14 @@ export function inspect(d){
  }}
  let main=rows.filter(t=>!omit.has(t)), cadence=schedule(main)
  if(!cadence)continue
- if(!hit&&main.length<3&&cadence!=='yearly'&&raw.length>2)continue
- let last=main.at(-1),first=main[0],nextDate=datePlus(last.date,Math.round(lengths[cadence]))
+ if(!hit&&main.length<3&&cadence!=='yearly'&&!alias){
+   if(!d.cancelledAt?.[id]){findings.push({id:'candidate/'+id,type:'Unknown',level:2,name,title:'Is this a subscription?',sub:'Only two matching charges. Identify a plan to include it in your total.',rows:main,s:{id,name,ambiguous:true}});continue}
+ }
+ const latest=main.at(-1)
+ const matched=new Set(rows)
+ const pending=raw.filter(t=>!matched.has(t)&&t.date>latest.date&&Math.abs(daydiff(latest.date,t.date)-lengths[cadence])<=5)
+ const observed=raw.filter(t=>matched.has(t)||pending.includes(t)||t.date>d.cancelledAt?.[id])
+ let last=main.at(-1),first=main[0],nextDate=next(pending.at(-1)?.date||last.date,cadence)
  let archived=daydiff(last.date,asof)>lengths[cadence]*1.65+4
  const ambiguous=!alias&&/AGGREGATOR|APPLE\.COM\/BILL|PAYMENT GATEWAY|MOBILE PAY|^PAYPAL|RAZORPAY/i.test(first.description)&&!hit
  let steps=[]
@@ -78,18 +85,19 @@ export function inspect(d){
  }
  if(!hit&&steps.length>2&&steps.every(x=>x.count===1))continue
  let current=steps.at(-1),prev=steps.at(-2),increase=prev&&current.v>prev.v&&!last.fx
- let s={name,id,cadence,amount:last.amount,monthly:last.amount*rates[cadence],charges:rows,nextDate,steps,previousAmount:prev?.v,priceIncrease:!!increase,changedOn:prev?current.date:undefined,archived,ambiguous,category:hit?.[2],base:main,extra:[...omit],last,confidence:1}
+ let s={name,id,cadence,amount:last.amount,monthly:last.amount*rates[cadence],charges:observed,anchor:pending.at(-1)?.date||last.date,nextDate,steps,previousAmount:prev?.v,priceIncrease:!!increase,changedOn:prev?current.date:undefined,archived,ambiguous,category:hit?.[2],base:main,extra:[...omit],last,confidence:main.length>=3||cadence==="yearly"?1:0.65}
  const push=(type,level,title,sub,evidence,more={})=>findings.push({type,level,title,sub,rows:evidence,id:type+'/'+id,name,s,...more})
  if(ambiguous){push('Unknown',2,'Who billed you?',main.length+' payments share a pattern. The description does not identify a provider.',main);continue}
  services.push(s)
  if(d.status?.[id]==='excluded')continue
  if(duos.length){let extra=duos.map(a=>a[1]),total=extra.reduce((v,r)=>v+r.amount,0)
  push('Possible duplicate',1,'Two billing paths',duos.length+' paired '+(duos.length===1?'charge':'charges')+'. Check whether these paid for separate accounts.',duos.flat(),{value:total,duos})}
+ if(pending.length&&!d.cancelledAt?.[id])push('New amount',1,'Check a different charge','A new amount appeared near the expected date. The estimate uses the last repeated rate.',pending)
  if(steps.length>1){
- let delta=(current.v-steps[0].v)*rates[cadence]
- push('Price history',0,delta>0?'Your price went up':delta<0?'Your price went down':'Your price changed',steps.length-1+' rate '+(steps.length===2?'change':'changes')+' across '+main.length+' payments.',main,{delta:delta,value:Math.abs(delta),version:current.date})
+ let delta=(last.amount-first.amount)*rates[cadence]
+ push('Price history',0,delta>0?'Your charge went up':delta<0?'Your charge went down':'Your price changed',steps.length-1+' rate '+(steps.length===2?'change':'changes')+' across '+main.length+' payments.',main,{delta:delta,value:Math.abs(delta),version:current.date})
  }
- if(last.fx&&steps.length===1&&new Set(main.map(t=>t.amount)).size>1)push('Exchange rates',0,'Same plan, different totals','The original '+last.fx+' price stayed flat. The settled amounts changed.',main)
+ if(uniformFX&&last.fx&&steps.length===1&&new Set(main.map(t=>t.amount)).size>1)push('Exchange rates',0,'Same plan, different totals','The original '+last.fx+' price stayed flat. The settled amounts changed.',main)
  if(['four-weekly','fortnightly','half-yearly'].includes(cadence))push('Schedule',0,cadence==='four-weekly'?'13 bills in a typical year':'An unusual schedule','Payments repeat '+cadence+'. Your monthly figure reflects that rhythm.',main)
  if(cadence==='monthly'){
  let gaps=[]
@@ -103,10 +111,24 @@ export function inspect(d){
  if(!archived&&main.length>=6&&!d.status?.[id]?.match(/keep|cancelled/)&&!steps.slice(1).length)
  push('Usage',2,'Still using '+name+'?',main.length+' payments since '+first.date+'. Only you can tell whether it’s worth keeping.',main,{value:main.reduce((n,t)=>n+t.amount,0)})
  const cutoff=d.cancelledAt?.[id]
- if(cutoff){const after=rows.filter(t=>t.date>cutoff)
- if(after.length)push('After cancellation',0,'Charged after cancellation',after.length+' payments after the date you recorded, '+cutoff+'. Check for a restart or a final invoice.',after,{value:after.reduce((n,t)=>n+t.amount,0),version:after.at(-1).date})}
+ if(cutoff){const after=s.charges.filter(t=>t.date>cutoff&&!(d.splits?.[id]&&s.extra.includes(t)))
+ if(after.length)push('After cancellation',0,'Charged after cancellation',after.length+(after.length===1?' payment':' payments')+' after the date you recorded, '+cutoff+'. Check for a restart or a final invoice.',after,{value:after.reduce((n,t)=>n+t.amount,0),version:after.at(-1).date})}
  }
 
+ for(const f of findings.filter(x=>x.type==='Possible duplicate')){
+   const s=f.s
+   if(!(d.splits?.[s.id]??(d.decisions?.[f.id+'@'+f.rows.at(-1).date]==='Separate plans')))continue
+   for(const [channel,extra] of countBy(s.extra,pay)){
+     if(extra.length<2||s.base.some(t=>pay(t)===channel))continue
+     const id=s.id+'::'+channel
+     const part=inspect({txns:extra,asof,cancelledAt:{[s.id]:d.cancelledAt?.[id]}}).services[0]
+     if(!part)continue
+     s.charges=s.charges.filter(t=>!extra.includes(t))
+     services.push({...part,id,name:s.name+' · '+channel})
+     const after=extra.filter(t=>t.date>d.cancelledAt?.[id])
+     if(after.length)findings.push({id:'After cancellation/'+id,s:services.at(-1),type:'After cancellation',level:0,name:s.name,title:'Charged after cancellation',sub:channel,rows:after})
+   }
+ }
  for(let cat of ['AI tools','Storage','Developer tools','Design']){
  let users=services.filter(s=>s.category===cat&&d.status?.[s.id]!=='excluded')
  let timeline=countBy(users.flatMap(s=>s.base.map(t=>({s,t}))),a=>month(a.t.date))

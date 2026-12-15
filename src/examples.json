@@ -1,0 +1,62 @@
+[
+  {
+    "title": "The everyday user",
+    "count": 1260,
+    "currency": "USD"
+  },
+  {
+    "title": "The AI power user",
+    "count": 1404,
+    "currency": "USD"
+  },
+  {
+    "title": "The forgotten subscriptions",
+    "count": 3113,
+    "currency": "USD"
+  },
+  {
+    "title": "The silent price hikes",
+    "count": 2181,
+    "currency": "USD"
+  },
+  {
+    "title": "The double billing disaster",
+    "count": 1312,
+    "currency": "USD"
+  },
+  {
+    "title": "The cancellation nightmare",
+    "count": 1452,
+    "currency": "USD"
+  },
+  {
+    "title": "The missing refund",
+    "count": 1264,
+    "currency": "USD"
+  },
+  {
+    "title": "The free trial trap",
+    "count": 1156,
+    "currency": "USD"
+  },
+  {
+    "title": "The freelancer",
+    "count": 1990,
+    "currency": "USD"
+  },
+  {
+    "title": "The Indian bank statement",
+    "count": 2013,
+    "currency": "INR"
+  },
+  {
+    "title": "The messy statement",
+    "count": 1226,
+    "currency": "INR"
+  },
+  {
+    "title": "The ultimate stress test",
+    "count": 4882,
+    "currency": "INR"
+  }
+]
